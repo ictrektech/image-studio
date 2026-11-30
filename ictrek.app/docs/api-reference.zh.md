@@ -37,7 +37,7 @@ VOS 根地址：`https://<VOS-HOST>:1180/api/com.ictrek.image-studio`；容器�
 
 `targets` 每项含 `kind`、`node_id`、`name`、`profile`（固定硬件 Profile）、`runtime_profile`（Image Studio 运行 Profile）及完整 `image`。部署记录包含 `id`、`target_kind`、`target_id`、可空的 `node_name`（节点显示名）、`profile`、`image`、`state` 及可空的 `last_error`。部署状态为 `pending`、`running`、`failed`、`stopping`、`deleting`、`stopped`、`removed`、`cleanup_failed`。准备记录包含 `deployment_id`、`model_id`、`state`、`received_bytes`、`total_bytes`，以及可空的 `executor_id`、`node_id`、`error`。字节数为非负整数，准备状态为 `transferring`、`interrupted`、`registered`、`failed`。开始传输前 `total_bytes` 可为 0。
 
-准备记录的 `weight_source` 为 `shared`（只读 NFS）、`copy`（节点副本）或 `null`（来源尚未确定）。共享可用时先校验共享文件，无法挂载或文件与主节点版本不匹配时再复制。共享模式的 `received_bytes` 表示确认的权重字节数。
+准备记录的 `weight_source` 为 `local`（目标节点 Model Hub）、`shared`（只读 NFS）、`copy`（节点副本）或 `null`（来源尚未确定）。本地复用由目标节点生成清单，主节点无需持有权重。其他共享方式使用主节点清单。挂载或权重不可用时，可以从主节点复制。两种共享模式的 `received_bytes` 表示确认的权重字节数。
 
 远端任务的 `metadata` 包含目标 `compute_node_id`、`compute_executor_id`、`compute_deployment_id`。任务下发后，使用 `scheduler_task_id` 查询 V-Scheduler 的 `GET /scheduler/api/v1/tasks/{id}`，以调度任务返回的 `node_id` 核对实际执行节点。
 

@@ -1443,7 +1443,7 @@ def _has_incomplete_markers(item: dict[str, Any]) -> bool:
     return False
 
 
-def runtime_paths_for(key: str, variant_id: str = "") -> dict[str, Path]:
+def runtime_paths_for(key: str, variant_id: str = "", *, modelhub_root: Path | None = None) -> dict[str, Path]:
     """按 runtime 角色解析辅助文件（VAE / 文本编码器等）的实际路径。
 
     角色值是仓库内相对路径。优先在各来源的 current 目录下查找；若未命中
@@ -1452,12 +1452,13 @@ def runtime_paths_for(key: str, variant_id: str = "") -> dict[str, Path]:
     命中即用，避免"同仓库多文件分散到不同 snapshot 导致辅助文件缺失"。
     """
     item = get_model_def(key, variant_id)
+    root = modelhub_root or settings.modelhub_root
     roles: dict[str, Path] = {}
     missing: list[str] = []
     for role, rel in (item["runtime"].get("roles") or {}).items():
         found = None
         for spec in item["sources"]:
-            repo_root = settings.modelhub_root / "export" / spec["source"] / spec["model_id"]
+            repo_root = root / "export" / spec["source"] / spec["model_id"]
             # 1) 优先 current
             candidate = repo_root / "current" / rel
             if candidate.exists():
@@ -1681,8 +1682,15 @@ async def assert_model_hub_ready(key: str, variant_id: str = "") -> None:
     runtime_paths_for(key, variant_id)
 
 
-def model_path_for(key: str, variant_id: str = "") -> Path:
+def model_path_for(key: str, variant_id: str = "", *, modelhub_root: Path | None = None) -> Path:
     item = get_model_def(key, variant_id)
+    if modelhub_root is not None:
+        primary = item["files"][0]
+        for repo in _relative_candidates(item):
+            path = modelhub_root / repo / primary
+            if path.is_file() and _is_model_file(path):
+                return path
+        raise FileNotFoundError(primary)
     info = ModelInfo(**_model_payload(item))
     if not info.resolved_path:
         raise FileNotFoundError(info.access_path)

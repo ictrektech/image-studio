@@ -141,7 +141,8 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
             {deployments.map((row, index) => {
               const version = imageVersion(row.image)
               const preparations = overview?.preparations.filter(item => item.deployment_id === row.id) ?? []
-              const selectedModel = readyModels.find(model => model.id === modelIds[row.id])
+              const modelsForDeployment = target?.app_model_hub_local ? localModels : readyModels
+              const selectedModel = modelsForDeployment.find(model => model.id === modelIds[row.id])
               const running = row.state === 'running' && !row.last_error
               const transitioning = row.state === 'stopping' || row.state === 'deleting'
               return <div key={row.id} className="grid gap-3 border-t px-3 py-2.5">
@@ -175,7 +176,7 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                       <span className="text-xs text-muted-foreground">
                         {running && item.state === 'registered' ? t.remoteComputeModelReady : status}
                         {showProgress && ` · ${weightMiB(item.received_bytes)} / ${weightMiB(item.total_bytes)} MiB · ${Math.floor(percentage)}%`}
-                        {item.weight_source && ` · ${item.weight_source === 'shared' ? t.remoteComputeShared : t.remoteComputeCopy}`}
+                        {item.weight_source && ` · ${item.weight_source === 'local' ? t.remoteComputeLocalHub : item.weight_source === 'shared' ? t.remoteComputeShared : t.remoteComputeCopy}`}
                       </span>
                       {running && !preparing && (
                         <Button variant="outline" size="sm" className="text-destructive" disabled={!!busy}
@@ -195,10 +196,10 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                     <span className="text-xs font-medium">{t.remoteComputeModelLabel}</span>
                     <Select value={modelIds[row.id] || ''} onValueChange={value => setModelIds(current => ({ ...current, [row.id]: value }))}>
                       <SelectTrigger aria-label={`${t.remoteComputeModelLabel} · ${name}`}>
-                        <SelectValue placeholder={t.remoteComputeModel} />
+                        <SelectValue placeholder={target?.app_model_hub_local ? t.remoteComputeTargetModel : t.remoteComputeModel} />
                       </SelectTrigger>
                       <SelectContent>
-                        {readyModels.map(model => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}
+                        {modelsForDeployment.map(model => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>

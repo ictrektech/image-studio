@@ -11,6 +11,7 @@ from typing import Callable
 
 import httpx
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.config import settings
 from app.services.models import assert_model_hub_ready, model_path_for, runtime_paths_for
@@ -21,19 +22,26 @@ Progress = Callable[[str, int, int], None]
 _CHANNEL_ERRORS = {"BACKEND_CHANNEL_UNAVAILABLE", "COMPUTE_SCHEDULER_UNAVAILABLE"}
 
 
-def _describe_bundle(key: str, variant: str, progress: Progress | None = None) -> tuple[WeightManifest, dict[str, Path], dict[str, str]]:
-    paths = {"model": model_path_for(key, variant), **runtime_paths_for(key, variant)}
+def describe_bundle(
+    key: str, variant: str, progress: Progress | None = None, *,
+    modelhub_root: Path | None = None, read_only_scope: Path | None = None,
+) -> tuple[WeightManifest, dict[str, Path], dict[str, str]]:
+    root = modelhub_root or settings.modelhub_root
+    paths = {
+        "model": model_path_for(key, variant, modelhub_root=modelhub_root),
+        **runtime_paths_for(key, variant, modelhub_root=modelhub_root),
+    }
     files = []
     sources = {}
     shared_paths = {}
     sizes = {}
     for file_id, path in paths.items():
         resolved = path.resolve(strict=True)
-        if not resolved.is_relative_to(settings.modelhub_root) or not resolved.is_file():
+        if not resolved.is_relative_to(read_only_scope or root) or not resolved.is_file():
             raise ValueError("Model weight is outside the shared storage")
         sizes[file_id] = resolved.stat().st_size
         sources[file_id] = resolved
-        shared_paths[file_id] = path.relative_to(settings.modelhub_root).as_posix()
+        shared_paths[file_id] = (resolved if read_only_scope else path).relative_to(root).as_posix()
     checked = 0
     total = sum(sizes.values())
     for file_id, path in paths.items():
@@ -171,39 +179,58 @@ async def sync_weights(
     if not re.fullmatch(r"[0-9a-f]{32}", deployment_id):
         raise HTTPException(422, "INVALID_BACKEND_DEPLOYMENT_ID")
     model_variant = model_variant.strip()
-    try:
-        await assert_model_hub_ready(model_key, model_variant)
-        loop = asyncio.get_running_loop()
-
-        def source_progress(phase: str, received: int, total: int) -> None:
-            if progress:
-                loop.call_soon_threadsafe(progress, phase, received, total)
-
-        manifest, sources, shared_paths = await asyncio.to_thread(_describe_bundle, model_key, model_variant, source_progress)
-    except (OSError, KeyError, ValueError):
-        raise HTTPException(409, "WEIGHT_SOURCE_NOT_READY") from None
     path = f"backend-deployments/{deployment_id}"
-    total = sum(file.size_bytes for file in manifest.files)
     async with deployment_client() as client:
         model_hub = await deployment_request(client, "GET", f"{path}/model-hub")
         if model_hub.get("state") not in {"ready", "unavailable"}:
             raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
-        if model_hub["state"] == "ready":
+        local = model_hub["state"] == "ready" and model_hub.get("weight_transport") == "local"
+        if local:
+            model_id = f"{model_key}@{model_variant}" if model_variant else model_key
+            try:
+                observed = await deployment_request(client, "GET", f"{path}/model-hub/models/{model_id}/manifest", timeout=300)
+                shared = WeightManifest.model_validate(observed)
+                if shared.model_id != model_id or shared.source != "shared":
+                    raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
+                result = await _prepare_shared(client, path, shared, progress)
+                return {**result, "weight_source": "local"}
+            except ValidationError:
+                raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE") from None
+            except HTTPException as exc:
+                if exc.detail not in {"BACKEND_SHARED_MODEL_HUB_UNAVAILABLE", "BACKEND_TRANSFER_NOT_FOUND"}:
+                    raise
+
+        try:
+            await assert_model_hub_ready(model_key, model_variant)
+            loop = asyncio.get_running_loop()
+
+            def source_progress(phase: str, received: int, total: int) -> None:
+                if progress:
+                    loop.call_soon_threadsafe(progress, phase, received, total)
+
+            manifest, sources, shared_paths = await asyncio.to_thread(describe_bundle, model_key, model_variant, source_progress)
+        except (OSError, KeyError, ValueError):
+            raise HTTPException(409, "WEIGHT_SOURCE_NOT_READY") from None
+        if model_hub["state"] == "ready" and not local:
             shared = manifest.model_copy(update={
                 "source": "shared",
                 "files": [file.model_copy(update={"shared_path": shared_paths[file.file_id]}) for file in manifest.files],
             })
             try:
-                transfer_id, receipt = await _begin(client, path, shared)
-                await _complete(client, path, transfer_id, shared, "verification" in receipt, progress)
+                return await _prepare_shared(client, path, shared, progress)
             except HTTPException as exc:
                 if exc.detail != "BACKEND_SHARED_MODEL_HUB_UNAVAILABLE":
                     raise
-            else:
-                return await _register(client, path, transfer_id, shared)
 
+        total = sum(file.size_bytes for file in manifest.files)
         with ExitStack() as stack:
             return await _copy_weights(client, stack, path, manifest, sources, total, progress)
+
+
+async def _prepare_shared(client: httpx.AsyncClient, path: str, shared: WeightManifest, progress: Progress | None) -> dict:
+    transfer_id, receipt = await _begin(client, path, shared)
+    await _complete(client, path, transfer_id, shared, "verification" in receipt, progress)
+    return await _register(client, path, transfer_id, shared)
 
 
 async def _copy_weights(

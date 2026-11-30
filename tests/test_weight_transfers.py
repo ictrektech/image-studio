@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.services import weight_sync
+from app.services.models import get_model_def
 from app.services.weight_transfers import MAX_CHUNK_BYTES, WeightTransfers
 from app.worker import WORKER_MODE, deployed_worker
 
@@ -129,6 +130,34 @@ class WeightTransferTests(unittest.TestCase):
         self.assertFalse(list((settings.data_dir / "weight-transfers").rglob("*.safetensors")))
         self.assertEqual(self.begin(self.manifest(b"weights")), verified)
         self.assertEqual(self.api.get(verified).json()["files"][0]["received_bytes"], 0)
+
+    def test_local_export_mount_excludes_the_writable_parent(self):
+        share = Path(settings.data_dir) / "share"
+        export = share / "export"
+        export.mkdir(parents=True)
+        name = "sd_turbo.safetensors"
+        (export / name).write_bytes(b"weights")
+        (share / name).write_bytes(b"weights")
+        manifest = self.manifest(b"weights")
+        manifest["source"] = "shared"
+        manifest["files"][0]["shared_path"] = f"export/{name}"
+
+        def stats(path):
+            return SimpleNamespace(f_flag=os.ST_RDONLY if path == export else 0)
+
+        with (
+            patch("app.worker.SHARED_MODELS", share),
+            patch("app.services.weight_transfers.os.statvfs", side_effect=stats),
+            TestClient(deployed_worker(), headers=self.headers) as worker,
+        ):
+            self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "ready"})
+            start = worker.post(self.route, json=manifest)
+            self.assertEqual(start.status_code, 200, start.text)
+            result = worker.post(self.route + "/" + start.json()["transfer_id"] + "/complete")
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertTrue(result.json()["verified"])
+            manifest["files"][0]["shared_path"] = name
+            self.assertEqual(worker.post(self.route, json=manifest).status_code, 409)
 
     def test_read_only_share_is_verified_without_a_copy_and_pins_snapshot(self):
         share = Path(settings.data_dir) / "share"
@@ -274,6 +303,60 @@ class WeightTransferTests(unittest.TestCase):
             self.assertRegex(registration["transfer_id"], r"^[0-9a-f]{64}$")
             self.assertEqual(registrations, ["sd-turbo"])
             self.assertEqual(uploads, [0, MAX_CHUNK_BYTES, MAX_CHUNK_BYTES])
+
+    def test_target_model_hub_only_prepares_and_registers_without_upload(self):
+        share = Path(settings.data_dir) / "share"
+        item = get_model_def("sd-turbo")
+        repo = item["sources"][0]
+        weights = share / "export" / repo["source"] / repo["model_id"]
+        snapshot = weights / "snapshots" / "ready"
+        snapshot.mkdir(parents=True)
+        (snapshot / item["files"][0]).write_bytes(b"target-only weights")
+        (weights / "current").symlink_to("snapshots/ready", target_is_directory=True)
+        factory = httpx.AsyncClient
+        registrations = []
+        deployment = "b" * 32
+
+        with (
+            patch("app.worker.SHARED_MODELS", share),
+            patch("app.services.weight_transfers.os.statvfs", side_effect=lambda path: SimpleNamespace(
+                f_flag=os.ST_RDONLY if path == share / "export" else 0,
+            )),
+            TestClient(deployed_worker(), headers=self.headers) as worker,
+        ):
+            def bridge(request):
+                path = request.url.path.split(f"/backend-deployments/{deployment}", 1)[1]
+                if path == "/model-hub":
+                    data = {"state": "ready", "weight_transport": "local"}
+                elif path == "/models":
+                    registrations.append(json.loads(request.content))
+                    data = {"executor_id": "executor", "node_id": "node"}
+                else:
+                    self.assertNotEqual(request.method, "PUT")
+                    reply = worker.request(request.method, f"/scheduler{path}", content=request.content, headers={
+                        "Content-Type": request.headers.get("Content-Type", "application/json"),
+                    })
+                    self.assertEqual(reply.status_code, 200, reply.text)
+                    data = reply.json()
+                return httpx.Response(200, json={"code": "OK", "data": data})
+
+            manifest_route = "/scheduler/model-hub/models/sd-turbo/manifest"
+            self.assertEqual(worker.get(manifest_route, headers={"Authorization": "wrong"}).status_code, 401)
+            self.assertEqual(worker.get("/scheduler/model-hub/models/unknown/manifest").status_code, 409)
+            with (
+                patch.object(settings, "scheduler_url", "http://scheduler.test/api/v1"),
+                patch.object(settings, "scheduler_token", "fixture-service"),
+                patch.object(weight_sync, "assert_model_hub_ready", side_effect=AssertionError("primary is unavailable")),
+                patch.object(weight_sync.httpx, "AsyncClient", side_effect=lambda **opts: factory(
+                    transport=httpx.MockTransport(bridge), **opts,
+                )),
+            ):
+                result = asyncio.run(weight_sync.sync_weights(deployment, "sd-turbo"))
+            self.assertEqual(result["weight_source"], "local")
+            self.assertEqual(registrations, [{"model_id": "sd-turbo", "transfer_id": result["transfer_id"]}])
+            store = WeightTransfers(Path(settings.data_dir) / "weight-transfers", share)
+            self.assertEqual(store.verified_paths(result["transfer_id"], "sd-turbo")["model"], snapshot / item["files"][0])
+            self.assertFalse((store.root / result["transfer_id"] / "model").exists())
 
     def test_main_node_prefers_shared_and_only_falls_back_when_unavailable(self):
         source = Path(settings.data_dir) / "sd_turbo.safetensors"

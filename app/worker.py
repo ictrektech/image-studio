@@ -9,11 +9,12 @@ import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 
 from app.config import settings
 from app.services.models import get_model_def
 from app.services.scheduler_binding import execution_settings
+from app.services.weight_sync import describe_bundle
 from app.services.weight_transfers import WeightTransfers, require_worker_channel, transfer_routes
 from app.services.worker_execution import worker_execution_routes
 from app.services.scheduler import stop
@@ -57,6 +58,21 @@ def deployed_worker() -> FastAPI | None:
     @worker.get("/scheduler/model-hub", dependencies=[Depends(require_worker_channel)])
     def model_hub():
         return {"state": "ready" if transfers.shared_available() else "unavailable"}
+
+    @worker.get("/scheduler/model-hub/models/{model_id}/manifest", dependencies=[Depends(require_worker_channel)])
+    def local_manifest(model_id: str):
+        scope = transfers.read_only_shared_scope()
+        if scope != SHARED_MODELS / "export":
+            raise HTTPException(409, "WEIGHT_SHARED_UNAVAILABLE")
+        key, _, variant = model_id.partition("@")
+        try:
+            manifest, _, relative = describe_bundle(key, variant, modelhub_root=SHARED_MODELS, read_only_scope=scope)
+        except (OSError, KeyError, ValueError, IndexError):
+            raise HTTPException(409, "WEIGHT_SHARED_UNAVAILABLE") from None
+        manifest.source = "shared"
+        for file in manifest.files:
+            file.shared_path = relative[file.file_id]
+        return manifest
 
     @worker.get("/scheduler/capabilities", dependencies=[Depends(require_worker_channel)])
     def capabilities():

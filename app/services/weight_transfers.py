@@ -113,16 +113,27 @@ class WeightTransfers:
     def _file(directory: Path, file: WeightFile) -> Path:
         return directory / file.file_id / file.path
 
-    def shared_available(self) -> bool:
+    def read_only_shared_scope(self) -> Path | None:
         root = self.shared_root
-        try:
-            return root is not None and root.is_dir() and bool(os.statvfs(root).f_flag & os.ST_RDONLY)
-        except OSError:
-            return False
+        if root is None:
+            return None
+        # NFS mounts the entire Model Hub. The target-node volume exports
+        # only the weights subtree and leaves its parent in the container.
+        for scope in (root, root / "export"):
+            try:
+                if scope.is_dir() and scope.resolve(strict=True) == scope and os.statvfs(scope).f_flag & os.ST_RDONLY:
+                    return scope
+            except OSError:
+                continue
+        return None
+
+    def shared_available(self) -> bool:
+        return self.read_only_shared_scope() is not None
 
     def _shared_files(self, manifest: WeightManifest) -> dict[str, Path]:
         root = self.shared_root
-        if root is None or not self.shared_available():
+        scope = self.read_only_shared_scope()
+        if root is None or scope is None:
             raise HTTPException(409, "WEIGHT_SHARED_UNAVAILABLE")
         try:
             paths = {}
@@ -131,7 +142,7 @@ class WeightTransfers:
                 pinned = path.parent.resolve(strict=True) / path.name
                 resolved = pinned.resolve(strict=True)
                 if (
-                    not pinned.is_relative_to(root) or not resolved.is_relative_to(root) or not resolved.is_file()
+                    not pinned.is_relative_to(scope) or not resolved.is_relative_to(scope) or not resolved.is_file()
                     or resolved.stat().st_size != file.size_bytes
                 ):
                     raise OSError("shared model revision unavailable")
@@ -144,7 +155,8 @@ class WeightTransfers:
         if manifest.source == "copy":
             return {file.file_id: self._file(directory, file) for file in manifest.files}
         relative = _read(directory / "verified.json").get("shared_paths", {})
-        if self.shared_root is None or not self.shared_available():
+        scope = self.read_only_shared_scope()
+        if self.shared_root is None or scope is None:
             return {}
         paths = {}
         for file in manifest.files:
@@ -152,7 +164,7 @@ class WeightTransfers:
                 continue
             try:
                 path = self.shared_root / relative[file.file_id]
-                if path.resolve(strict=True).is_relative_to(self.shared_root) and path.is_file():
+                if path.resolve(strict=True).is_relative_to(scope) and path.is_file():
                     paths[file.file_id] = path
             except OSError:
                 continue

@@ -61,6 +61,7 @@ export interface ComputeTarget {
   profile: string
   runtime_profile: string
   image: string
+  app_model_hub_local?: boolean
 }
 
 export interface ComputeDeployment {
@@ -84,7 +85,7 @@ export interface ComputePreparation {
   executor_id: string | null
   node_id: string | null
   error: string | null
-  weight_source: 'copy' | 'shared' | null
+  weight_source: 'copy' | 'shared' | 'local' | null
 }
 
 export interface ComputeOverview {

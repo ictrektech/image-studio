@@ -80,6 +80,7 @@ class ComputeTarget(BaseModel):
     profile: str
     runtime_profile: str
     image: str
+    app_model_hub_local: bool = False
 
 
 class DeployReceipt(BaseModel):
@@ -108,7 +109,7 @@ class Preparation(BaseModel):
     executor_id: str | None
     node_id: str | None
     error: str | None
-    weight_source: Literal["copy", "shared"] | None = None
+    weight_source: Literal["copy", "shared", "local"] | None = None
 
 
 class ComputeOverview(BaseModel):
@@ -180,6 +181,7 @@ async def _targets(client: httpx.AsyncClient, inventory: dict | None = None) -> 
             targets.append({
                 "kind": kind, "node_id": node["id"], "name": _node_name(node) or profile,
                 "profile": profile, "runtime_profile": entry["profile"], "image": image,
+                "app_model_hub_local": kind == "ssh" and node.get("app_model_hub_local") is True,
             })
     return targets
 

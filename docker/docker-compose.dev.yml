@@ -36,7 +36,7 @@ services:
       IMAGE_STUDIO_PROFILE: amd-cuda
       IMAGE_STUDIO_DATA_DIR: /data
       MODEL_HUB_SHARED_MODELS_PATH: /modelhub
-      MODEL_HUB_API_URL: ${MODEL_HUB_API_URL:-http://model-hub-backend:5005}
+      MODEL_HUB_API_URL: ${MODEL_HUB_API_URL:-http://v-scheduler-model-hub:6005}
       # 开发机不经过 VOS 网关
       IMAGE_STUDIO_VOS_SSO_ENABLED: "false"
       IMAGE_STUDIO_HF_ENDPOINT: https://hf-mirror.com

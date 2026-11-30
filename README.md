@@ -284,6 +284,8 @@ Notes:
 
 ## Development
 
+VOS development uses the V-Scheduler Model Hub at `http://v-scheduler-model-hub:6005` and gateway at `http://v-scheduler:8080` on `vos_default`. Override `MODEL_HUB_API_URL` when running outside that network or against a standalone Model Hub. To use another gateway in VOS development, set `IMAGE_STUDIO_V_ROUTER_API_URL`.
+
 Backend:
 
 ```bash

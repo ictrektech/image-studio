@@ -62,7 +62,7 @@ def deployed_worker() -> FastAPI | None:
     @worker.get("/scheduler/model-hub/models/{model_id}/manifest", dependencies=[Depends(require_worker_channel)])
     def local_manifest(model_id: str):
         scope = transfers.read_only_shared_scope()
-        if scope != SHARED_MODELS / "export":
+        if scope is None:
             raise HTTPException(409, "WEIGHT_SHARED_UNAVAILABLE")
         key, _, variant = model_id.partition("@")
         try:

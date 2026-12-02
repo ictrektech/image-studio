@@ -184,8 +184,9 @@ async def sync_weights(
         model_hub = await deployment_request(client, "GET", f"{path}/model-hub")
         if model_hub.get("state") not in {"ready", "unavailable"}:
             raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
-        local = model_hub["state"] == "ready" and model_hub.get("weight_transport") == "local"
-        if local:
+        transport = model_hub.get("weight_transport")
+        local = model_hub["state"] == "ready" and transport == "local"
+        if model_hub["state"] == "ready" and transport in {"local", "nfs"}:
             model_id = f"{model_key}@{model_variant}" if model_variant else model_key
             try:
                 observed = await deployment_request(client, "GET", f"{path}/model-hub/models/{model_id}/manifest", timeout=300)
@@ -193,7 +194,7 @@ async def sync_weights(
                 if shared.model_id != model_id or shared.source != "shared":
                     raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
                 result = await _prepare_shared(client, path, shared, progress)
-                return {**result, "weight_source": "local"}
+                return {**result, "weight_source": "local" if local else "shared"}
             except ValidationError:
                 raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE") from None
             except HTTPException as exc:

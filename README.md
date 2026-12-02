@@ -411,11 +411,13 @@ VOS 安装后，应用通过 Scheduler 的可信绑定获得 `lifecycle_protocol
 ### 远端计算后端
 
 1. 在 V-Scheduler 添加计算节点并设置固定 Profile。Scheduler 从已安装包的镜像清单匹配节点，自动开放这些部署目标。目标权重校验通过后即可注册。已有的匹配校准继续应用。任务在所选节点排队，资源和后端空闲后开始执行。
-2. 以 VOS 系统管理员打开 Image Studio「模型 → 远端计算后端 → 管理部署」，面板按节点列出后端状态。找到显示「未部署」的节点并点击该节点的「部署后端」。显示「运行中」后，在同一个节点下选择模型并点「准备模型并注册」。使用目标节点 Model Hub 时，在目标机准备权重即可。使用 NFS 或直接复制时，从主节点已准备的模型中选择。显示「模型可用」后，可以在生成页选择该节点。镜像用版本或发布日期标识。在部署卡片上可以停止、启动或删除后端。删除需要确认。后端仍有活跃任务或模型正在准备时，请等操作结束。V-Scheduler 的「应用后端」也可管理同一部署。
+2. 以 VOS 系统管理员打开 Image Studio「模型 → 远端计算后端 → 管理部署」，面板按节点列出后端状态。找到显示「未部署」的节点并点击该节点的「部署后端」。显示「运行中」后，在同一个节点下选择模型并点「准备模型并注册」。使用 NFS 或目标节点 Model Hub 时，选择目标可从共享读取的模型。直接复制时，从主节点已准备的模型中选择。显示「模型可用」后，可以在生成页选择该节点。镜像用版本或发布日期标识。在部署卡片上可以停止、启动或删除后端。删除需要确认。后端仍有活跃任务或模型正在准备时，请等操作结束。V-Scheduler 的「应用后端」也可管理同一部署。
 3. 目标能挂载 Model Hub 的只读 NFS 共享时，应用校验共享文件并直接加载。共享不可用或缺少匹配权重时，从主节点分块复制到目标。准备中断时重新提交同一部署和模型，已复制的字节会用于续传。模型校验完成后登记执行器，界面显示「目标节点 Model Hub」「NFS 共享」或「节点副本」。 准备面板按「校验主节点权重」「复制模型权重」（需要复制时）「校验目标节点权重」「正在注册模型」显示当前阶段。页面同时显示当前阶段的已处理和总 MiB，以及百分比。旧计算后端需更新镜像才能上报校验过程中已读字节。
 4. 在「生成 → 计算节点」选择该部署。任务、参考图和下载仍使用当前 VOS 用户上下文。详细字段见[中文 API 参考](ictrek.app/docs/api-reference.zh.md)和[英文 API 参考](ictrek.app/docs/api-reference.en.md)，应用内可打开「API → 完整接口与请求/响应字段」。
 
 在运行中的节点模型行点击「删除远端模型」并确认。应用清理该模型在目标部署中的未完成与已校验副本，解除 V-Scheduler 登记。主节点、NFS 和目标 Model Hub 的共享权重会保留。模型准备尚在运行时等待结束，仍有排队和执行任务时等待任务结束。目标或通道中断后，可重试同一删除。部署需要支持删除的计算后端镜像。
+
+支持共享清单的 Scheduler 和计算后端会优先从目标可见的 `/modelhub-shared` 获取并校验文件，适用于主节点 NFS 和目标节点 Model Hub。此路径无需主 Image Studio 容器挂载同一份权重。选择「准备模型并注册」时完成执行器登记。With compatible Scheduler and compute backends, the worker generates the model manifest from its read-only `/modelhub-shared` mount, whether supplied by primary NFS or the target Model Hub. The primary Image Studio container does not need the same mount. **Prepare and register model** verifies the shared files and registers the executor.
 
 主节点可只协调远端任务。V-Scheduler 可以下发空的本机批准模型列表，建立部署和任务服务身份。本机生成仍要求对应模型的本机批准。
 

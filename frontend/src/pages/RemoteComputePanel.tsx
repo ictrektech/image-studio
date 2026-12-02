@@ -141,7 +141,8 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
             {deployments.map((row, index) => {
               const version = imageVersion(row.image)
               const preparations = overview?.preparations.filter(item => item.deployment_id === row.id) ?? []
-              const modelsForDeployment = target?.app_model_hub_local ? localModels : readyModels
+              const usesSharedWeights = target?.app_model_hub_local || target?.app_model_hub_nfs
+              const modelsForDeployment = usesSharedWeights ? localModels : readyModels
               const selectedModel = modelsForDeployment.find(model => model.id === modelIds[row.id])
               const running = row.state === 'running' && !row.last_error
               const transitioning = row.state === 'stopping' || row.state === 'deleting'
@@ -196,7 +197,7 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                     <span className="text-xs font-medium">{t.remoteComputeModelLabel}</span>
                     <Select value={modelIds[row.id] || ''} onValueChange={value => setModelIds(current => ({ ...current, [row.id]: value }))}>
                       <SelectTrigger aria-label={`${t.remoteComputeModelLabel} · ${name}`}>
-                        <SelectValue placeholder={target?.app_model_hub_local ? t.remoteComputeTargetModel : t.remoteComputeModel} />
+                        <SelectValue placeholder={usesSharedWeights ? t.remoteComputeTargetModel : t.remoteComputeModel} />
                       </SelectTrigger>
                       <SelectContent>
                         {modelsForDeployment.map(model => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}

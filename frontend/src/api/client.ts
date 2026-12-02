@@ -62,6 +62,7 @@ export interface ComputeTarget {
   runtime_profile: string
   image: string
   app_model_hub_local?: boolean
+  app_model_hub_nfs?: boolean
 }
 
 export interface ComputeDeployment {

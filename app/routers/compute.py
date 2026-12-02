@@ -182,6 +182,7 @@ async def _targets(client: httpx.AsyncClient, inventory: dict | None = None) -> 
                 "kind": kind, "node_id": node["id"], "name": _node_name(node) or profile,
                 "profile": profile, "runtime_profile": entry["profile"], "image": image,
                 "app_model_hub_local": kind == "ssh" and node.get("app_model_hub_local") is True,
+                "app_model_hub_nfs": kind == "ssh" and node.get("app_model_hub_nfs") is True,
             })
     return targets
 

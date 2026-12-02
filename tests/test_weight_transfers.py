@@ -305,13 +305,19 @@ class WeightTransferTests(unittest.TestCase):
             self.assertEqual(uploads, [0, MAX_CHUNK_BYTES, MAX_CHUNK_BYTES])
 
     def test_target_model_hub_only_prepares_and_registers_without_upload(self):
-        share = Path(settings.data_dir) / "share"
+        for transport in ("local", "nfs"):
+            with self.subTest(transport=transport):
+                self.assert_remote_model_hub_without_upload(transport)
+
+    def assert_remote_model_hub_without_upload(self, transport):
+        share = Path(settings.data_dir) / transport
+        scope = share if transport == "nfs" else share / "export"
         item = get_model_def("sd-turbo")
         repo = item["sources"][0]
         weights = share / "export" / repo["source"] / repo["model_id"]
         snapshot = weights / "snapshots" / "ready"
         snapshot.mkdir(parents=True)
-        (snapshot / item["files"][0]).write_bytes(b"target-only weights")
+        (snapshot / item["files"][0]).write_bytes(f"{transport} weights".encode())
         (weights / "current").symlink_to("snapshots/ready", target_is_directory=True)
         factory = httpx.AsyncClient
         registrations = []
@@ -320,14 +326,14 @@ class WeightTransferTests(unittest.TestCase):
         with (
             patch("app.worker.SHARED_MODELS", share),
             patch("app.services.weight_transfers.os.statvfs", side_effect=lambda path: SimpleNamespace(
-                f_flag=os.ST_RDONLY if path == share / "export" else 0,
+                f_flag=os.ST_RDONLY if path == scope else 0,
             )),
             TestClient(deployed_worker(), headers=self.headers) as worker,
         ):
             def bridge(request):
                 path = request.url.path.split(f"/backend-deployments/{deployment}", 1)[1]
                 if path == "/model-hub":
-                    data = {"state": "ready", "weight_transport": "local"}
+                    data = {"state": "ready", "weight_transport": transport}
                 elif path == "/models":
                     registrations.append(json.loads(request.content))
                     data = {"executor_id": "executor", "node_id": "node"}
@@ -352,7 +358,7 @@ class WeightTransferTests(unittest.TestCase):
                 )),
             ):
                 result = asyncio.run(weight_sync.sync_weights(deployment, "sd-turbo"))
-            self.assertEqual(result["weight_source"], "local")
+            self.assertEqual(result["weight_source"], "local" if transport == "local" else "shared")
             self.assertEqual(registrations, [{"model_id": "sd-turbo", "transfer_id": result["transfer_id"]}])
             store = WeightTransfers(Path(settings.data_dir) / "weight-transfers", share)
             self.assertEqual(store.verified_paths(result["transfer_id"], "sd-turbo")["model"], snapshot / item["files"][0])

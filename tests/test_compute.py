@@ -84,9 +84,12 @@ class ComputeTests(unittest.TestCase):
         def scheduler(request):
             self.assertEqual(request.headers["Authorization"], "Bearer fixture-application")
             if request.url.path.endswith("/managed-nodes"):
-                data = {"items": [{"id": "node-orin", "profile": "jetson-orin", "name": "Orin"}]}
+                data = {"items": [{"id": "node-orin", "profile": "jetson-orin", "name": "Orin", "app_model_hub_nfs": True}]}
             elif request.url.path.endswith(f"/backend-deployment-access/{compute.APP_ID}"):
                 data = {"targets": [target], "repositories": [image.rsplit(":", 1)[0]]}
+            elif request.method == "GET":
+                self.assertTrue(request.url.path.endswith("/backend-deployments"))
+                data = {"items": []}
             else:
                 received.append(json.loads(request.content))
                 data = {"id": "a" * 32, "state": "pending"}
@@ -113,6 +116,9 @@ class ComputeTests(unittest.TestCase):
             self.assertEqual(received, [])
             response["data"]["role_code"] = "system_admin"
             identity.return_value = httpx.Response(200, json=response)
+            overview = api.get("/api/v1/compute", headers=headers)
+            self.assertEqual(overview.status_code, 200, overview.text)
+            self.assertIs(overview.json()["targets"][0]["app_model_hub_nfs"], True)
             self.assertEqual(api.post(route, json={**request, "node_id": "ungranted"}, headers=headers).status_code, 403)
             reply = api.post(route, json=request, headers=headers)
             self.assertEqual(reply.status_code, 200, reply.text)

@@ -419,6 +419,8 @@ VOS 安装后，应用通过 Scheduler 的可信绑定获得 `lifecycle_protocol
 
 支持共享清单的 Scheduler 和计算后端会优先从目标可见的 `/modelhub-shared` 获取并校验文件，适用于主节点 NFS 和目标节点 Model Hub。此路径无需主 Image Studio 容器挂载同一份权重。选择「准备模型并注册」时完成执行器登记。With compatible Scheduler and compute backends, the worker generates the model manifest from its read-only `/modelhub-shared` mount, whether supplied by primary NFS or the target Model Hub. The primary Image Studio container does not need the same mount. **Prepare and register model** verifies the shared files and registers the executor.
 
+管理员通过 `GET /api/v1/compute` 查看 `targets[].app_model_hub_nfs`。该布尔值默认是 `false`，SSH 节点配置为优先使用主节点只读 NFS 时为 `true`，实际可用性在准备模型时校验。Administrators can use `GET /api/v1/compute` to read `targets[].app_model_hub_nfs`. It defaults to `false` and is `true` for SSH targets configured to prefer primary read-only NFS. Model preparation verifies mount availability.
+
 主节点可只协调远端任务。V-Scheduler 可以下发空的本机批准模型列表，建立部署和任务服务身份。本机生成仍要求对应模型的本机批准。
 
 API 调用方可在 `GET /api/v1/compute/placements` 用 `node_id` 和 `model_id` 查找部署，再在 `POST /api/v1/generate` 传入该部署的 `compute_deployment_id`。返回的 `executor_id` 对应 V-Scheduler 执行器。未采用实测校准的部署返回空 `runtime_parameters` 和 `has_reference: null`，调用方可使用模型正常支持的生成参数和参考图模式。任务下发后可用 `metadata.scheduler_task_id` 核对调度实际执行的节点。

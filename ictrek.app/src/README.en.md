@@ -40,6 +40,8 @@ If the model is missing, use the Models tab to trigger Model Hub pull or sync.
 
 A system administrator opens **Models → Remote compute backends → Manage deployments** and deploys to a node matched by V-Scheduler. Choose **Prepare and register** for a model. A compatible worker generates the manifest and opens the files directly from its read-only `/modelhub-shared` mount. Use the primary application’s weights for chunked copy when shared files are unavailable. Registration requires verified weights and an approved configuration for the actual target. To resume an interrupted copy, select the same deployment and model.
 
+Administrators can use `GET /api/v1/compute` to read `targets[].app_model_hub_nfs`. It defaults to `false` and is `true` for SSH targets configured to prefer primary read-only NFS. Model preparation verifies mount availability.
+
 Signed-in users can select a registered deployment under **Generate → Compute node**. API callers send `compute_deployment_id` to `POST /api/v1/generate` and use the existing job and output routes. Use the approved dimensions, step count, reference mode and runtime settings for the target. Open **API → Complete API and request/response fields** for the contract.
 
 On a running node, click Delete remote model on the model row and confirm. The app removes staged and verified copies of that model from the target deployment and removes its V-Scheduler registration. It keeps main-node and NFS files. Wait for preparation and queued or running jobs to finish. Retry the same deletion after a target or channel interruption. The compute backend image must support model deletion.

@@ -81,6 +81,10 @@ class ComputeTarget(BaseModel):
     runtime_profile: str
     image: str
     app_model_hub_local: bool = False
+    app_model_hub_nfs: bool = Field(
+        default=False,
+        description="The SSH target is configured to prefer primary Model Hub NFS. 实际挂载可用性由目标后端校验。",
+    )
 
 
 class DeployReceipt(BaseModel):

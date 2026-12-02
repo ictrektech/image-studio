@@ -7,7 +7,7 @@ Image Studio 是基于 `stable-diffusion.cpp` 的本地图像生成工作台，�
 
 > ⚠️ **前置依赖：Model Hub**
 >
-> 本应用的模型生命周期依赖 Model Hub 服务，请在安装本应用前确保 Model Hub 已安装且正常运行。
+> 本应用使用 V-Scheduler 内置的 Model Hub。请在安装 Image Studio 前确认 V-Scheduler 已安装并就绪。
 >
 > 安装时 `MODEL_HUB_SHARED_MODELS_PATH` 应选择与 Model Hub 相同的共享目录。Image Studio 的内置模型均由 Model Hub 从 `vivibit/image-studio-*` ModelScope 独立运行仓库拉取，首次使用时可在“模型管理”页面触发下载或同步。
 
@@ -33,7 +33,7 @@ Image Studio 是基于 `stable-diffusion.cpp` 的本地图像生成工作台，�
 
 ## 远端计算
 
-在 V-Scheduler 为 Image Studio 服务身份授权节点和镜像仓库后，系统管理员可打开「模型 → 远端计算后端 → 管理部署」。选择目标节点并部署后端，等待运行后选择主节点已准备的模型，点击「准备模型并注册」。应用优先校验并加载只读 NFS 共享中的权重。共享不可用时，从主节点分块复制。权重校验通过且目标节点匹配批准配置后，模型会自动登记。复制中断后可为同一部署再次准备该模型以续传。
+系统管理员打开「模型 → 远端计算后端 → 管理部署」，选择 V-Scheduler 匹配的节点并部署后端。后端运行后选择模型，点击「准备模型并注册」。兼容的 worker 直接从只读挂载 `/modelhub-shared` 生成清单并读取权重。共享不可用时，从主应用分块复制。权重校验通过且目标节点匹配批准配置后，模型会自动登记。复制中断后可为同一部署再次准备该模型以续传。
 
 已登录的用户可在「生成 → 计算节点」选择已登记的部署。API 调用者在 `POST /api/v1/generate` 中传 `compute_deployment_id`，任务和产物继续通过原接口获取。按目标节点批准的尺寸、步数、参考图模式和运行配置提交。请求字段和状态见应用内「API → 完整接口与请求/响应字段」。
 

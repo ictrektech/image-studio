@@ -8,7 +8,7 @@ generated-file access, and model management.
 
 > ⚠️ **Prerequisite: Model Hub**
 >
-> This app relies on Model Hub for the model lifecycle. Install and start Model Hub before installing Image Studio.
+> This app uses the Model Hub included in V-Scheduler. Make sure V-Scheduler is installed and ready before installing Image Studio.
 >
 > At install time, set `MODEL_HUB_SHARED_MODELS_PATH` to the same shared directory used by Model Hub. Built-in Image Studio models are pulled by Model Hub from dedicated `vivibit/image-studio-*` ModelScope runtime repositories; use the Models tab to trigger pull or sync.
 
@@ -38,7 +38,7 @@ If the model is missing, use the Models tab to trigger Model Hub pull or sync.
 
 ## Remote Compute
 
-Grant the Image Studio service identity access to the target and repository in V-Scheduler. A system administrator can then open **Models → Remote compute backends → Manage deployments**. Select a node, start its backend, and choose **Prepare and register** for a model prepared on the main node. Image Studio verifies and loads the weights from a read-only NFS share when available. If the share is unavailable, it copies the weights in chunks. Registration requires verified weights and an approved configuration for the actual target. To resume an interrupted copy, select the same deployment and model.
+A system administrator opens **Models → Remote compute backends → Manage deployments** and deploys to a node matched by V-Scheduler. Choose **Prepare and register** for a model. A compatible worker generates the manifest and opens the files directly from its read-only `/modelhub-shared` mount. Use the primary application’s weights for chunked copy when shared files are unavailable. Registration requires verified weights and an approved configuration for the actual target. To resume an interrupted copy, select the same deployment and model.
 
 Signed-in users can select a registered deployment under **Generate → Compute node**. API callers send `compute_deployment_id` to `POST /api/v1/generate` and use the existing job and output routes. Use the approved dimensions, step count, reference mode and runtime settings for the target. Open **API → Complete API and request/response fields** for the contract.
 

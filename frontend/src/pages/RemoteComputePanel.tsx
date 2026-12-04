@@ -141,8 +141,9 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
             {deployments.map((row, index) => {
               const version = imageVersion(row.image)
               const preparations = overview?.preparations.filter(item => item.deployment_id === row.id) ?? []
-              const usesSharedWeights = target?.app_model_hub_local || target?.app_model_hub_nfs
-              const modelsForDeployment = usesSharedWeights ? localModels : readyModels
+              const localHub = target?.app_model_hub_local
+              const nfs = !localHub && target?.app_model_hub_nfs
+              const modelsForDeployment = localHub ? localModels : readyModels
               const selectedModel = modelsForDeployment.find(model => model.id === modelIds[row.id])
               const running = row.state === 'running' && !row.last_error
               const transitioning = row.state === 'stopping' || row.state === 'deleting'
@@ -192,12 +193,13 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                     </p>}
                   </div>
                 })}
-                {running && <div className="flex flex-wrap items-end gap-2">
+                {running && nfs && <p className="text-xs text-muted-foreground">{t.remoteComputeNfsAutomatic}</p>}
+                {running && !nfs && <div className="flex flex-wrap items-end gap-2">
                   <div className="grid gap-1">
                     <span className="text-xs font-medium">{t.remoteComputeModelLabel}</span>
                     <Select value={modelIds[row.id] || ''} onValueChange={value => setModelIds(current => ({ ...current, [row.id]: value }))}>
                       <SelectTrigger aria-label={`${t.remoteComputeModelLabel} · ${name}`}>
-                        <SelectValue placeholder={usesSharedWeights ? t.remoteComputeTargetModel : t.remoteComputeModel} />
+                        <SelectValue placeholder={localHub ? t.remoteComputeTargetModel : t.remoteComputeModel} />
                       </SelectTrigger>
                       <SelectContent>
                         {modelsForDeployment.map(model => <SelectItem key={model.id} value={model.id}>{model.name}</SelectItem>)}
@@ -206,7 +208,7 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                   </div>
                   <Button size="sm" disabled={!!busy || !selectedModel || preparations.some(item => item.model_id === selectedModel.id && (item.state === 'registered' || item.state === 'transferring'))}
                     onClick={() => selectedModel && void act(row.id, () => api.prepareComputeModel(row.id, selectedModel.key, selectedModel.variant))}>
-                    {t.remoteComputeTransfer}
+                    {localHub ? t.remoteComputeDownload : t.remoteComputeTransfer}
                   </Button>
                 </div>}
               </div>

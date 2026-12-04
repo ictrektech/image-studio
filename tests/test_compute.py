@@ -23,7 +23,7 @@ class ComputeTests(unittest.TestCase):
                 "phase": "source_check", "received_bytes": 0, "total_bytes": 0,
             }
 
-            async def sync(deployment_id, model_key, variant, progress):
+            async def sync(deployment_id, model_key, variant, progress, **kwargs):
                 progress("copying", 0, 5_000_000_000)
                 progress("copying", 1_048_576, 5_000_000_000)
                 self.assertEqual(json.loads(receipt.read_text())["received_bytes"], 0)
@@ -33,9 +33,10 @@ class ComputeTests(unittest.TestCase):
 
             with (
                 patch.object(compute, "sync_weights", side_effect=sync),
-                patch.object(compute, "monotonic", side_effect=[10, 10.5, 11.5]),
+                patch.object(compute, "monotonic", side_effect=[10, 10.5, 11.5, 11.5]),
             ):
-                asyncio.run(compute._prepare(receipt, record, compute.PrepareModelRequest(model_key="sd-turbo")))
+                asyncio.run(compute._prepare(receipt, record, compute.PrepareModelRequest(model_key="sd-turbo"),
+                                             allow_target_download=True))
             self.assertEqual(json.loads(receipt.read_text())["state"], "failed")
 
     def test_delete_remote_model_clears_receipts_only_after_scheduler_confirms(self):

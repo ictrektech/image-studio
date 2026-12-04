@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 from hashlib import sha256
@@ -19,7 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
 from app.services.scheduler import RUNTIME_PARAMETER_FIELDS, _atomic, direct_remote_policy
-from app.services.weight_sync import deployment_client, deployment_request, sync_weights
+from app.services.models import get_model_def, list_model_defs
+from app.services.weight_sync import (
+    bundle_revision, deployment_client, deployment_request, sync_weights, target_models, target_sources_ready,
+)
 from app.services.weight_transfers import MODEL_ID_PATTERN
 from app.worker import WORKER_MODE, WORKER_PROFILES
 
@@ -27,6 +31,9 @@ APP_ID = "com.ictrek.image-studio"
 _DEPLOYMENT_ID = r"^[0-9a-f]{32}$"
 _pending: dict[tuple[str, str], asyncio.Task] = {}
 _changing: set[str] = set()
+_reconciler: asyncio.Task | None = None
+_retry_after: dict[tuple[str, str], float] = {}
+logger = logging.getLogger(__name__)
 DeploymentState = Literal["pending", "running", "failed", "stopping", "deleting", "stopped", "removed", "cleanup_failed"]
 
 
@@ -105,7 +112,7 @@ class Preparation(BaseModel):
     deployment_id: str
     model_id: str
     state: Literal["transferring", "interrupted", "registered", "failed"]
-    phase: Literal["source_check", "copying", "target_check", "registering"] | None = Field(
+    phase: Literal["source_check", "copying", "downloading", "target_check", "registering"] | None = Field(
         default=None, description="Current preparation step. Progress bytes are relative to this step. 当前准备阶段，字节进度按阶段计算。",
     )
     received_bytes: int
@@ -211,6 +218,16 @@ def registered_compute_model(deployment_id: str, model_id: str) -> dict:
     return record
 
 
+async def _ready_models(client: httpx.AsyncClient, deployment_id: str) -> dict[str, str]:
+    try:
+        data = await deployment_request(client, "GET", f"backend-deployments/{deployment_id}/models")
+    except HTTPException as exc:
+        if exc.status_code in (404, 409, 503):
+            return {}
+        raise
+    return {row["model_id"]: row["executor_id"] for row in data["items"]}
+
+
 @placement_router.get("/placements", response_model=list[ModelPlacement])
 async def compute_placements(authorization: str = Header(default="")):
     from app.services.session import verify_vos_identity
@@ -229,7 +246,10 @@ async def compute_placements(authorization: str = Header(default="")):
             inventory = await deployment_request(client, "GET", "managed-nodes")
         except HTTPException:
             inventory = {}
-    running = {row["id"]: row for row in data["items"] if row["app_id"] == APP_ID and row["state"] == "running" and row.get("endpoint")}
+        running = {row["id"]: row for row in data["items"] if row["app_id"] == APP_ID and row["state"] == "running"
+                   and row.get("endpoint") and not row.get("weight_reconfiguring")}
+        candidate_ids = set(running) & {row["deployment_id"] for row in registrations}
+        ready = dict(zip(candidate_ids, await asyncio.gather(*(_ready_models(client, key) for key in candidate_ids))))
     names = _node_names(inventory)
     return [
         {
@@ -241,7 +261,7 @@ async def compute_placements(authorization: str = Header(default="")):
             "has_reference": None if direct_remote_policy(row.get("model_limits"), row["model_parameters"])
             else row["model_parameters"].get("has_reference") is True,
         }
-        for row in registrations if row["deployment_id"] in running
+        for row in registrations if ready.get(row["deployment_id"], {}).get(row["model_id"]) == row["executor_id"]
     ]
 
 
@@ -253,6 +273,9 @@ async def compute_overview():
         inventory = await deployment_request(client, "GET", "managed-nodes")
         targets = await _targets(client, inventory)
         result = await deployment_request(client, "GET", "backend-deployments")
+        running = [row["id"] for row in result["items"] if row.get("app_id") == APP_ID
+                   and row.get("endpoint") and not row.get("weight_reconfiguring")]
+        ready = dict(zip(running, await asyncio.gather(*(_ready_models(client, key) for key in running))))
     names = _node_names(inventory)
     fields = ("id", "target_kind", "target_id", "profile", "image", "state", "last_error")
     deployments = [
@@ -266,6 +289,8 @@ async def compute_overview():
         if record["deployment_id"] in visible:
             if record["state"] == "transferring" and (record["deployment_id"], record["model_id"]) not in _pending:
                 record.update(state="interrupted", error="COMPUTE_TRANSFER_INTERRUPTED")
+            if record["state"] == "registered" and record["model_id"] not in ready.get(record["deployment_id"], {}):
+                record.update(state="interrupted", phase=None, error="WEIGHT_SOURCE_NOT_READY")
             preparations.append(record)
     return {"targets": targets, "deployments": deployments, "preparations": preparations}
 
@@ -289,7 +314,7 @@ async def deploy_backend(payload: DeployRequest):
     return {"id": record["id"], "state": record["state"]}
 
 
-async def _prepare(path: Path, record: dict, model: PrepareModelRequest) -> None:
+async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allow_target_download: bool) -> None:
     last_reported = 0.0
     reported_bytes = record["received_bytes"]
 
@@ -304,7 +329,8 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest) -> None
             reported_bytes = received
 
     try:
-        result = await sync_weights(record["deployment_id"], model.model_key, model.model_variant, progress)
+        result = await sync_weights(record["deployment_id"], model.model_key, model.model_variant, progress,
+                                    allow_target_download=allow_target_download)
         if (
             not isinstance(result.get("model_limits"), dict)
             or not isinstance(result.get("model_parameters"), dict)
@@ -326,7 +352,12 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest) -> None
         try:
             _atomic(path, record)
         finally:
-            _pending.pop((record["deployment_id"], record["model_id"]), None)
+            key = (record["deployment_id"], record["model_id"])
+            _pending.pop(key, None)
+            if record["state"] == "failed":
+                _retry_after[key] = monotonic() + 120
+            else:
+                _retry_after.pop(key, None)
 
 
 @router.post("/deployments/{deployment_id}/models", status_code=202, response_model=Preparation)
@@ -339,20 +370,107 @@ async def prepare_backend_model(deployment_id: str, payload: PrepareModelRequest
         raise HTTPException(409, "COMPUTE_DEPLOYMENT_BUSY")
     if deployment["state"] != "running" or not deployment.get("endpoint"):
         raise HTTPException(409, "COMPUTE_BACKEND_NOT_RUNNING")
+    return _enqueue(deployment, payload)
+
+
+def _enqueue(deployment: dict, payload: PrepareModelRequest, *,
+             automatic: bool = False, source_revision: str | None = None) -> dict:
+    deployment_id = deployment["id"]
     model_id = f"{payload.model_key}@{payload.model_variant}" if payload.model_variant else payload.model_key
     path = _preparation_path(deployment_id, model_id)
     key = (deployment_id, model_id)
     if key in _pending:
         return json.loads(path.read_text())
+    if not automatic:
+        path.with_suffix(".disabled").unlink(missing_ok=True)
     record = {
         "deployment_id": deployment_id, "model_id": model_id, "state": "transferring",
         "phase": "source_check",
         "received_bytes": 0, "total_bytes": 0, "executor_id": None, "node_id": None, "error": None,
         "runtime_profile": deployment["config"]["profile"],
+        "source_revision": source_revision,
     }
     _atomic(path, record)
-    _pending[key] = asyncio.create_task(_prepare(path, record, payload))
+    _pending[key] = asyncio.create_task(_prepare(path, record, payload, allow_target_download=not automatic))
     return record
+
+
+async def _reconcile() -> None:
+    async with deployment_client() as client:
+        data = await deployment_request(client, "GET", "backend-deployments")
+        for deployment in data["items"]:
+            key = deployment["id"]
+            if (deployment.get("app_id") != APP_ID or deployment.get("config", {}).get("mode") != WORKER_MODE
+                or not deployment.get("endpoint") or deployment.get("weight_reconfiguring")
+                or key in _changing or any(deployment_id == key for deployment_id, _ in _pending)):
+                continue
+            path = f"backend-deployments/{key}"
+            try:
+                hub = await deployment_request(client, "GET", f"{path}/model-hub")
+                ready = await _ready_models(client, key)
+                mode = hub.get("configured_transport", hub["weight_transport"])
+                if mode in {"nfs", "local"} and (hub["state"] != "ready" or hub["weight_transport"] != mode):
+                    continue
+                models = await target_models(client, path) if mode == "local" else {}
+                for model in list_model_defs():
+                    if _schedule_model(deployment, ready, mode, models, model.key, ""):
+                        break
+                    if any(_schedule_model(deployment, ready, mode, models, model.key, variant["id"])
+                           for variant in model.variants):
+                        break
+            except HTTPException as exc:
+                logger.debug("Unable to reconcile image models for %s: %s", key, exc.detail)
+
+
+def _schedule_model(deployment: dict, ready: dict[str, str], mode: str,
+                    models: dict[str, dict], key: str, variant: str) -> bool:
+    deployment_id = deployment["id"]
+    model_id = f"{key}@{variant}" if variant else key
+    path = _preparation_path(deployment_id, model_id)
+    previous = path.with_suffix(".registered")
+    if path.with_suffix(".disabled").exists() or _retry_after.get((deployment_id, model_id), 0) > monotonic():
+        return False
+    try:
+        record = json.loads(previous.read_text()) if previous.exists() else {}
+        if mode == "local":
+            sources = get_model_def(key, variant)["sources"]
+            if not target_sources_ready(sources, models):
+                return False
+            revision = repr([models[f"{spec['source']}://{spec['model_id']}"].get("version") for spec in sources])
+        elif mode == "nfs" or record:
+            revision = bundle_revision(key, variant)
+        else:
+            return False
+    except (OSError, KeyError, ValueError):
+        return False
+    if (ready.get(model_id) and record.get("source_revision") == revision
+        and record.get("weight_source") == {"nfs": "shared", "local": "local"}.get(mode, "copy")):
+        return False
+    _enqueue(deployment, PrepareModelRequest(model_key=key, model_variant=variant),
+             automatic=True, source_revision=revision)
+    return True
+
+
+async def _reconcile_loop() -> None:
+    while True:
+        try:
+            await _reconcile()
+        except (HTTPException, OSError, ValueError, KeyError) as exc:
+            logger.debug("Unable to reconcile image models: %s", exc)
+        await asyncio.sleep(15)
+
+
+def start_reconciliation() -> None:
+    global _reconciler
+    if settings.scheduler_url and settings.scheduler_token and _catalog():
+        _reconciler = asyncio.create_task(_reconcile_loop())
+
+
+async def stop_reconciliation() -> None:
+    tasks = [task for task in (_reconciler, *_pending.values()) if task is not None]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _worker_deployment(client: httpx.AsyncClient, deployment_id: str) -> dict:
@@ -382,6 +500,7 @@ async def remove_backend_model(
         if type(deleted) is not int or deleted < 0:
             raise HTTPException(503, "COMPUTE_SCHEDULER_INVALID_RESPONSE")
         path = _preparation_path(deployment_id, model_id)
+        _atomic(path.with_suffix(".disabled"), {"model_id": model_id})
         path.with_suffix(".registered").unlink(missing_ok=True)
         path.unlink(missing_ok=True)
         return {"deleted_transfers": deleted}

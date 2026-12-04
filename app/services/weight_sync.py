@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from contextlib import ExitStack
 from pathlib import Path
+from functools import lru_cache
 from time import monotonic
 from typing import Callable
 
@@ -14,7 +16,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.config import settings
-from app.services.models import assert_model_hub_ready, model_path_for, runtime_paths_for
+from app.services.models import assert_model_hub_ready, get_model_def, model_path_for, runtime_paths_for
 from app.services.weight_transfers import MAX_CHUNK_BYTES, WeightFile, WeightManifest, sha256_file
 
 
@@ -22,11 +24,40 @@ Progress = Callable[[str, int, int], None]
 _CHANNEL_ERRORS = {"BACKEND_CHANNEL_UNAVAILABLE", "COMPUTE_SCHEDULER_UNAVAILABLE"}
 
 
+@lru_cache(maxsize=1024)
+def _source_hash(path: Path, fingerprint: tuple[int, ...]) -> str:
+    snapshot = next((parent for parent in path.parents if parent.parent.name == "snapshots"), None)
+    if snapshot is not None:
+        try:
+            record = json.loads((snapshot / ".vos-weight-checksums.lock").read_text())[path.relative_to(snapshot).as_posix()]
+            if record["fingerprint"] == list(fingerprint) and re.fullmatch(r"[0-9a-f]{64}", record["sha256"]):
+                return record["sha256"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    digest = sha256_file(path)
+    if _file_revision(path) != fingerprint:
+        raise OSError("Model weight changed during primary verification")
+    return digest
+
+
+def _file_revision(path: Path) -> tuple[int, ...]:
+    stat = path.stat()
+    mtime, mtime_ns = divmod(stat.st_mtime_ns, 1_000_000_000)
+    ctime, ctime_ns = divmod(stat.st_ctime_ns, 1_000_000_000)
+    return stat.st_dev, stat.st_ino, stat.st_size, mtime, mtime_ns, ctime, ctime_ns
+
+
+def bundle_revision(key: str, variant: str) -> str:
+    paths = [model_path_for(key, variant), *runtime_paths_for(key, variant).values()]
+    return repr([(str(path.resolve(strict=True)), _file_revision(path)) for path in paths])
+
+
 def describe_bundle(
     key: str, variant: str, progress: Progress | None = None, *,
     modelhub_root: Path | None = None, read_only_scope: Path | None = None,
 ) -> tuple[WeightManifest, dict[str, Path], dict[str, str]]:
     root = modelhub_root or settings.modelhub_root
+    resolved_scope = (read_only_scope or root).resolve(strict=True)
     paths = {
         "model": model_path_for(key, variant, modelhub_root=modelhub_root),
         **runtime_paths_for(key, variant, modelhub_root=modelhub_root),
@@ -37,11 +68,12 @@ def describe_bundle(
     sizes = {}
     for file_id, path in paths.items():
         resolved = path.resolve(strict=True)
-        if not resolved.is_relative_to(read_only_scope or root) or not resolved.is_file():
+        if not resolved.is_relative_to(resolved_scope) or not resolved.is_file():
             raise ValueError("Model weight is outside the shared storage")
         sizes[file_id] = resolved.stat().st_size
         sources[file_id] = resolved
-        shared_paths[file_id] = (resolved if read_only_scope else path).relative_to(root).as_posix()
+        location = path.parent.resolve(strict=True) / path.name if read_only_scope else path
+        shared_paths[file_id] = location.relative_to(root.resolve() if read_only_scope else root).as_posix()
     checked = 0
     total = sum(sizes.values())
     for file_id, path in paths.items():
@@ -50,8 +82,10 @@ def describe_bundle(
                 progress("source_check", checked + size, total)
 
         files.append(WeightFile(
-            file_id=file_id, path=path.name, size_bytes=sizes[file_id], sha256=sha256_file(sources[file_id], update),
+            file_id=file_id, path=path.name, size_bytes=sizes[file_id],
+            sha256=_source_hash(sources[file_id], _file_revision(sources[file_id])),
         ))
+        update(sizes[file_id])
         checked += sizes[file_id]
     model_id = f"{key}@{variant}" if variant else key
     return WeightManifest(model_id=model_id, files=files), sources, shared_paths
@@ -170,11 +204,60 @@ async def _register(client: httpx.AsyncClient, path: str, transfer_id: str, mani
     return {**registration, "transfer_id": transfer_id, "weight_source": manifest.source}
 
 
+def target_sources_ready(sources: list[dict], ready: dict[str, dict]) -> bool:
+    return bool(sources) and all(
+        (model := ready.get(f"{spec['source']}://{spec['model_id']}")) is not None
+        and (not spec.get("files") or set(spec["files"]).issubset(model.get("files") or []))
+        for spec in sources
+    )
+
+
+async def target_models(client: httpx.AsyncClient, path: str) -> dict[str, dict]:
+    data = await deployment_request(client, "GET", f"{path}/model-hub/models")
+    return {row["model_id"]: row for row in data["items"]}
+
+
+async def _download_on_target(
+    client: httpx.AsyncClient, path: str, sources: list[dict], progress: Progress | None,
+) -> None:
+    ready = await target_models(client, path)
+    downloads = f"{path}/model-hub/downloads"
+    for spec in sources:
+        if target_sources_ready([spec], ready):
+            continue
+        model_id = f"{spec['source']}://{spec['model_id']}"
+        tasks = await deployment_request(client, "GET", downloads)
+        current = next((row for row in tasks["items"] if row["model_id"] == model_id
+                        and row["phase"] not in {"READY", "FAILED"}), None)
+        if current is None:
+            current = await deployment_request(client, "POST", downloads, json={
+                key: spec[key] for key in ("source", "model_id", "files") if spec.get(key)
+            })
+        deadline = monotonic() + 6 * 60 * 60
+        while monotonic() < deadline:
+            tasks = await deployment_request(client, "GET", downloads)
+            row = next((row for row in tasks["items"] if row["task_id"] == current["task_id"]), {})
+            if row.get("phase") == "FAILED":
+                raise HTTPException(409, "COMPUTE_TARGET_MODEL_DOWNLOAD_FAILED")
+            if progress:
+                progress("downloading", row.get("bytes_received") or 0, row.get("bytes_total") or 0)
+            ready = await target_models(client, path)
+            if target_sources_ready([spec], ready):
+                break
+            if row.get("phase") == "READY":
+                raise HTTPException(409, "COMPUTE_TARGET_MODEL_FILES_MISSING")
+            await asyncio.sleep(3)
+        else:
+            raise HTTPException(504, "COMPUTE_TARGET_MODEL_DOWNLOAD_PENDING")
+
+
 async def sync_weights(
     deployment_id: str,
     model_key: str,
     model_variant: str = "",
     progress: Progress | None = None,
+    *,
+    allow_target_download: bool = True,
 ) -> dict:
     if not re.fullmatch(r"[0-9a-f]{32}", deployment_id):
         raise HTTPException(422, "INVALID_BACKEND_DEPLOYMENT_ID")
@@ -185,21 +268,27 @@ async def sync_weights(
         if model_hub.get("state") not in {"ready", "unavailable"}:
             raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
         transport = model_hub.get("weight_transport")
-        local = model_hub["state"] == "ready" and transport == "local"
-        if model_hub["state"] == "ready" and transport in {"local", "nfs"}:
+        configured = model_hub.get("configured_transport")
+        if configured in {"local", "nfs"} and (model_hub["state"] != "ready" or transport != configured):
+            raise HTTPException(409, "BACKEND_SHARED_MODEL_HUB_UNAVAILABLE")
+        local = transport == "local"
+        if model_hub["state"] == "ready" and (local or (configured is None and transport == "nfs")):
             model_id = f"{model_key}@{model_variant}" if model_variant else model_key
             try:
                 observed = await deployment_request(client, "GET", f"{path}/model-hub/models/{model_id}/manifest", timeout=300)
+            except HTTPException as exc:
+                if not local or not allow_target_download or exc.detail != "BACKEND_SHARED_MODEL_HUB_UNAVAILABLE":
+                    raise
+                await _download_on_target(client, path, get_model_def(model_key, model_variant)["sources"], progress)
+                observed = await deployment_request(client, "GET", f"{path}/model-hub/models/{model_id}/manifest", timeout=300)
+            try:
                 shared = WeightManifest.model_validate(observed)
-                if shared.model_id != model_id or shared.source != "shared":
-                    raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
-                result = await _prepare_shared(client, path, shared, progress)
-                return {**result, "weight_source": "local" if local else "shared"}
             except ValidationError:
                 raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE") from None
-            except HTTPException as exc:
-                if exc.detail not in {"BACKEND_SHARED_MODEL_HUB_UNAVAILABLE", "BACKEND_TRANSFER_NOT_FOUND"}:
-                    raise
+            if shared.model_id != model_id or shared.source != "shared":
+                raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
+            result = await _prepare_shared(client, path, shared, progress)
+            return {**result, "weight_source": "local" if local else "shared"}
 
         try:
             await assert_model_hub_ready(model_key, model_variant)
@@ -212,7 +301,7 @@ async def sync_weights(
             manifest, sources, shared_paths = await asyncio.to_thread(describe_bundle, model_key, model_variant, source_progress)
         except (OSError, KeyError, ValueError):
             raise HTTPException(409, "WEIGHT_SOURCE_NOT_READY") from None
-        if model_hub["state"] == "ready" and not local:
+        if model_hub["state"] == "ready" and transport in {None, "nfs"}:
             shared = manifest.model_copy(update={
                 "source": "shared",
                 "files": [file.model_copy(update={"shared_path": shared_paths[file.file_id]}) for file in manifest.files],
@@ -220,7 +309,7 @@ async def sync_weights(
             try:
                 return await _prepare_shared(client, path, shared, progress)
             except HTTPException as exc:
-                if exc.detail != "BACKEND_SHARED_MODEL_HUB_UNAVAILABLE":
+                if configured is not None or exc.detail != "BACKEND_SHARED_MODEL_HUB_UNAVAILABLE":
                     raise
 
         total = sum(file.size_bytes for file in manifest.files)

@@ -150,7 +150,7 @@ class WeightTransferTests(unittest.TestCase):
             patch("app.services.weight_transfers.os.statvfs", side_effect=stats),
             TestClient(deployed_worker(), headers=self.headers) as worker,
         ):
-            self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "ready"})
+            self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "ready", "primary_verification": True})
             start = worker.post(self.route, json=manifest)
             self.assertEqual(start.status_code, 200, start.text)
             result = worker.post(self.route + "/" + start.json()["transfer_id"] + "/complete")
@@ -172,9 +172,9 @@ class WeightTransferTests(unittest.TestCase):
         manifest["source"] = "shared"
         manifest["files"][0]["shared_path"] = "export/model/current/sd_turbo.safetensors"
         with patch("app.worker.SHARED_MODELS", share), TestClient(deployed_worker(), headers=self.headers) as worker:
-            self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "unavailable"})
+            self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "unavailable", "primary_verification": True})
             with patch("app.services.weight_transfers.os.statvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY)):
-                self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "ready"})
+                self.assertEqual(worker.get("/scheduler/model-hub").json(), {"state": "ready", "primary_verification": True})
                 start = worker.post(self.route, json=manifest)
                 self.assertEqual(start.status_code, 200, start.text)
                 transfer_id = start.json()["transfer_id"]
@@ -228,6 +228,25 @@ class WeightTransferTests(unittest.TestCase):
             finally:
                 release.set()
             self.assertTrue(call.result(timeout=5).json()["verified"])
+
+    def test_primary_verified_share_uses_target_readability_without_rehashing(self):
+        share = Path(settings.data_dir) / "share"
+        share.mkdir()
+        (share / "sd_turbo.safetensors").write_bytes(b"weights")
+        manifest = self.manifest(b"weights")
+        manifest.update(source="shared", primary_verified=True)
+        manifest["files"][0]["shared_path"] = "sd_turbo.safetensors"
+        with (
+            patch("app.worker.SHARED_MODELS", share),
+            patch("app.services.weight_transfers.os.statvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY)),
+            patch("app.services.weight_transfers.sha256_file", side_effect=AssertionError("target rehash")),
+            TestClient(deployed_worker(), headers=self.headers) as worker,
+        ):
+            start = worker.post(self.route, json=manifest)
+            self.assertEqual(start.status_code, 200, start.text)
+            completed = worker.post(f"{self.route}/{start.json()['transfer_id']}/complete")
+            self.assertEqual(completed.status_code, 200, completed.text)
+            self.assertTrue(completed.json()["verified"])
 
     def test_main_follows_worker_verification_after_channel_timeout(self):
         async def probe():

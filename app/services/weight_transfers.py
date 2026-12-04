@@ -43,6 +43,7 @@ class WeightManifest(BaseModel):
     model_id: str = Field(pattern=MODEL_ID_PATTERN)
     files: list[WeightFile] = Field(min_length=1, max_length=32)
     source: Literal["copy", "shared"] = "copy"
+    primary_verified: bool = False
 
 
 class WeightTransfers:
@@ -194,6 +195,8 @@ class WeightTransfers:
 
     def begin(self, manifest: WeightManifest) -> dict:
         manifest = self._validate_files(manifest)
+        if manifest.primary_verified and manifest.source != "shared":
+            raise HTTPException(422, "INVALID_SHARED_WEIGHT_PATH")
         if manifest.source == "shared":
             self._shared_files(manifest)
         transfer_id = hashlib.sha256(manifest.model_dump_json(exclude_defaults=True).encode()).hexdigest()
@@ -328,6 +331,14 @@ class WeightTransfers:
         checked = 0
         for file in manifest.files:
             path = paths[file.file_id]
+            if manifest.primary_verified:
+                try:
+                    with path.open("rb") as stream:
+                        if stream.read(1) == b"":
+                            raise OSError("Empty shared weight")
+                except OSError:
+                    raise HTTPException(409, "WEIGHT_SHARED_UNAVAILABLE") from None
+                continue
             def progress(size: int) -> None:
                 self._verification[directory.name] = {"state": "verifying", "bytes": checked + size}
 

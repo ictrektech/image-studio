@@ -10,7 +10,7 @@ from app.api_documentation import build_openapi
 
 from app.config import settings
 from app.routers.api import router
-from app.routers.compute import placement_router, router as compute_router
+from app.routers.compute import placement_router, router as compute_router, start_reconciliation, stop_reconciliation
 from app.services.immich import start as start_immich_uploads, stop as stop_immich_uploads
 from app.services.storage import ensure_storage
 from app.services import scheduler
@@ -45,12 +45,14 @@ app.include_router(scheduler_binding_router)
 async def startup() -> None:
     ensure_storage()
     await scheduler.start()
+    start_reconciliation()
     await start_immich_uploads()
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
     stop_immich_uploads()
+    await stop_reconciliation()
     await scheduler.stop()
 
 

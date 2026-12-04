@@ -57,7 +57,7 @@ def deployed_worker() -> FastAPI | None:
 
     @worker.get("/scheduler/model-hub", dependencies=[Depends(require_worker_channel)])
     def model_hub():
-        return {"state": "ready" if transfers.shared_available() else "unavailable"}
+        return {"state": "ready" if transfers.shared_available() else "unavailable", "primary_verification": True}
 
     @worker.get("/scheduler/model-hub/models/{model_id}/manifest", dependencies=[Depends(require_worker_channel)])
     def local_manifest(model_id: str):

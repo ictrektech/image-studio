@@ -32,7 +32,9 @@ VOS 根地址：`https://<VOS-HOST>:1180/api/com.ictrek.image-studio`；容器�
 
 删除错误通过 `detail` 返回。400/422 检查标识与请求，401/403 重新登录或切换为系统管理员，404 检查部署及目标路由，409 的 `COMPUTE_MODEL_PREPARATION_ACTIVE` / `BACKEND_TASKS_ACTIVE` 需等待任务结束，`COMPUTE_DEPLOYMENT_BUSY` 需等当前操作结束，`COMPUTE_BACKEND_NOT_RUNNING` / `BACKEND_STATE_CONFLICT` 需先启动后端，`BACKEND_MODEL_DELETE_UNSUPPORTED` 需更新目标镜像。429/502/503 时恢复连接或等待通道空闲后重试。
 
-**准备进度。** 轮询 `GET /api/v1/compute` 的 `preparations`。提交模型返回的 202 记录使用相同结构。可选 `phase` 为 `source_check`（读取并校验主节点权重）、`copying`（按已写入字节复制，NFS 可用时跳过）、`target_check`（目标校验）、`registering`（校验已通过，等待执行器注册）。历史记录的阶段可为 null。`received_bytes` / `total_bytes` 是当前阶段的字节数，开始时总量未知为 0，切换阶段时进度重新计量。阶段内的字节进度约每秒更新一次，阶段切换立即更新。旧计算后端在目标校验完成前无法上报已读字节。注册完成以 `state=registered` 为准，失败原因见 `error`。
+已启用 NFS 的分节点自动登记主节点校验且分节点可读取的权重。自管理模式下提交准备会由目标节点 Model Hub 下载，新增阶段 `downloading`。权重来源变更期间，旧位置从 `/api/v1/compute/placements` 撤下。
+
+**准备进度。** 轮询 `GET /api/v1/compute` 的 `preparations`。提交模型返回的 202 记录使用相同结构。可选 `phase` 为 `source_check`（读取并校验主节点权重）、`copying`（复制模式）、`downloading`（目标节点下载）、`target_check`（目标校验）、`registering`（校验已通过，等待执行器注册）。历史记录的阶段可为 null。`received_bytes` / `total_bytes` 是当前阶段的字节数，开始时总量未知为 0，切换阶段时进度重新计量。阶段内的字节进度约每秒更新一次，阶段切换立即更新。旧计算后端在目标校验完成前无法上报已读字节。注册完成以 `state=registered` 为准，失败原因见 `error`。
 | `POST /api/v1/generate` | 新增可选 `compute_deployment_id`。空字符串或省略时使用主节点，非空时为 32 位小写十六进制部署 ID。匹配模型与变体后使用该部署的校准配置。若显式传运行参数，值须与批准值相同。提交和结果格式仍为 `JobRecord`。 |
 
 `targets` 每项含 `kind`、`node_id`、`name`、`profile`（固定硬件 Profile）、`runtime_profile`（Image Studio 运行 Profile）及完整 `image`。部署记录包含 `id`、`target_kind`、`target_id`、可空的 `node_name`（节点显示名）、`profile`、`image`、`state` 及可空的 `last_error`。部署状态为 `pending`、`running`、`failed`、`stopping`、`deleting`、`stopped`、`removed`、`cleanup_failed`。准备记录包含 `deployment_id`、`model_id`、`state`、`received_bytes`、`total_bytes`，以及可空的 `executor_id`、`node_id`、`error`。字节数为非负整数，准备状态为 `transferring`、`interrupted`、`registered`、`failed`。开始传输前 `total_bytes` 可为 0。

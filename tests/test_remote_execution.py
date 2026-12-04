@@ -101,9 +101,11 @@ class RemoteExecutionTests(unittest.IsolatedAsyncioTestCase):
         scheduler_receipt = {"items": [{"id": deployment, "app_id": compute.APP_ID, "state": "running",
                                          "endpoint": "http://worker.test", "target_kind": "ssh", "target_id": "spark"}]}
         inventory = {"items": [{"id": "spark", "name": "Spark test node"}]}
+        ready_models = {"items": [{"model_id": model, "executor_id": "app-remote-image-studio-fixture"}]}
         with (
             patch.object(compute, "_catalog", return_value={"jetson-thor": {}}),
-            patch.object(compute, "deployment_request", new_callable=AsyncMock, side_effect=[scheduler_receipt, inventory]),
+            patch.object(compute, "deployment_request", new_callable=AsyncMock,
+                         side_effect=[scheduler_receipt, inventory, ready_models]),
             patch("app.services.session.verify_vos_identity", new_callable=AsyncMock, return_value=True),
         ):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://studio.test") as client:
@@ -120,7 +122,8 @@ class RemoteExecutionTests(unittest.IsolatedAsyncioTestCase):
         registered.write_text(json.dumps(registration))
         with (
             patch.object(compute, "_catalog", return_value={"jetson-thor": {}}),
-            patch.object(compute, "deployment_request", new_callable=AsyncMock, side_effect=[scheduler_receipt, inventory]),
+            patch.object(compute, "deployment_request", new_callable=AsyncMock,
+                         side_effect=[scheduler_receipt, inventory, ready_models]),
             patch("app.services.session.verify_vos_identity", new_callable=AsyncMock, return_value=True),
         ):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://studio.test") as client:

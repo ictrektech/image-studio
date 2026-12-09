@@ -59,6 +59,17 @@ def build_openapi(app) -> dict:
         "settings": obj({"language": {"type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en"]}}),
         "update_settings": obj({"language": {"type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en"]}}),
         "generate": reference("JobRecord"), "jobs": array(reference("JobRecord")), "job": reference("JobRecord"),
+        "scheduler_key_placements": array({"allOf": [
+            reference("ModelPlacement"),
+            obj({
+                "endpoints": array({"type": "string", "enum": ["images/generations", "images/edits", "videos/generations"]}),
+                "capabilities": array({"type": "string", "enum": ["image_generation", "image_edit", "video_generation"]}),
+                "model_kind": {"type": "string", "const": "unknown"},
+            }),
+        ]}),
+        "scheduler_key_generate": reference("JobRecord"),
+        "scheduler_key_input": reference("InputFile"),
+        "scheduler_key_job": reference("JobRecord"),
         "upload_job_to_immich": reference("JobRecord"), "retry_job_immich_upload": reference("JobRecord"),
         "delete_generation_job": obj({"deleted": B, "job_id": S}), "outputs": array(reference("GeneratedOutput")),
         "photocraft_handoff": obj({"url": S, "expires_at": {"type": "number", "description": "Unix seconds; fractional seconds are retained. The ticket expires after 300 seconds."}}),
@@ -107,7 +118,7 @@ def build_openapi(app) -> dict:
         "SchedulerApplication": {"type": "http", "scheme": "bearer", "description": "Verified V-Scheduler application identity only; ordinary users, model keys and vendor keys are insufficient."},
         "ExecutorBearer": {"type": "http", "scheme": "bearer", "description": "Separately provisioned executor_token from the accepted binding."},
     }
-    files = {"output_file", "input_file", "photocraft_output"}
+    files = {"output_file", "input_file", "photocraft_output", "scheduler_key_output"}
     from app.routers.api import router as application_router
     from app.routers.compute import placement_router, router as deployment_router
     from app.services.scheduler import router as execution_router
@@ -132,6 +143,20 @@ def build_openapi(app) -> dict:
                 operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": request_fields[name]}}}
             if name == "bind":
                 operation["security"] = [{"SchedulerApplication": []}]
+            elif name == "scheduler_key_placements":
+                operation["security"] = [{"VOSBearer": []}, {"SchedulerApplication": []}]
+                operation["description"] = "List ready Image Studio placements and the registered model's supported endpoints and capabilities. Requires a verified VOS bearer."
+            elif name.startswith("scheduler_key_"):
+                operation["security"] = [{"SchedulerApplication": []}]
+                operation.setdefault("parameters", []).append({
+                    "name": "X-VScheduler-Key-Subject", "in": "header", "required": True,
+                    "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "description": "Gateway-generated subject scoped to one key and deployment. Requires the verified V-Scheduler app bearer.",
+                })
+                operation["description"] = (
+                    "Internal delegation for V-Scheduler. Jobs and reference uploads are isolated by key and deployment. "
+                    "A generation must name a registered compute deployment. Read jobs and output files with the same subject."
+                )
             elif name in {"execute", "inspect", "cancel"}:
                 operation["security"] = [{"ExecutorBearer": []}]
                 operation["parameters"] = [parameter for parameter in operation.get("parameters", []) if parameter.get("name", "").lower() != "authorization"]

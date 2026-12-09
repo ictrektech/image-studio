@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+import re
+
+from fastapi import APIRouter, File, HTTPException, Path, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from app.config import settings as app_settings
@@ -19,9 +21,9 @@ from app.services.immich import (
     zero_touch_available,
 )
 from app.services.models import get_model, get_model_def, list_model_defs_with_hub_state, model_info, pull_model, stop_model, sync_model_hub
-from app.services.v_router import registration_payload, v_router_connection_status
+from app.services.v_router import model_capability_spec, registration_payload, v_router_connection_status
 from app.services.templates import delete_template, default_template_id, list_templates, rename_template, save_template
-from app.services.session import bearer_token, current_user_key
+from app.services.session import bearer_token, current_user_key, scheduler_key_owner
 from app.services.storage import (
     delete_input,
     delete_job,
@@ -115,9 +117,12 @@ async def immich_status(request: Request):
 
 @router.post("/generate")
 async def generate(request: Request, payload: GenerateRequest):
-    user_key = await current_user_key(request)
+    return await _generate(await current_user_key(request), payload, bearer_token(request))
+
+
+async def _generate(user_key: str, payload: GenerateRequest, access_token: str):
     try:
-        job = await create_job(user_key, payload, bearer_token(request))
+        job = await create_job(user_key, payload, access_token)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=409, detail=f"模型文件未就绪: {exc}")
     except KeyError:
@@ -125,6 +130,61 @@ async def generate(request: Request, payload: GenerateRequest):
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return job
+
+
+@router.get("/scheduler/key-deployments/placements")
+async def scheduler_key_placements(request: Request):
+    from app.routers.compute import compute_placements
+
+    placements = await compute_placements(request.headers.get("authorization", ""))
+    result = []
+    for row in placements:
+        key, _, variant = row["model_id"].partition("@")
+        try:
+            model = get_model_def(key, variant, profile=row["profile"])
+        except KeyError:
+            continue
+        result.append({**row, **model_capability_spec(model["capabilities"])})
+    return result
+
+
+@router.post("/scheduler/key-deployments/generate")
+async def scheduler_key_generate(request: Request, payload: GenerateRequest):
+    owner = await scheduler_key_owner(request)
+    if not payload.compute_deployment_id or payload.init_job_id or payload.init_filename:
+        raise HTTPException(400, "A remote deployment is required; previous jobs cannot be used as inputs")
+    # Read the same header whose app identity was verified above.
+    access_token = request.headers.get("authorization", "").partition(" ")[2].strip()
+    return await _generate(owner, payload, access_token)
+
+
+@router.post("/scheduler/key-deployments/inputs")
+async def scheduler_key_input(request: Request, file: UploadFile = File(...)):
+    return await _save_upload(await scheduler_key_owner(request), file)
+
+
+@router.get("/scheduler/key-deployments/jobs/{job_id}")
+async def scheduler_key_job(request: Request, job_id: str = Path(pattern=r"^job_[0-9]{8}_[0-9]{6}_[0-9a-f]{8}$")):
+    item = load_job(await scheduler_key_owner(request), job_id)
+    if not item:
+        raise HTTPException(404, "job not found")
+    return item
+
+
+@router.get("/scheduler/key-deployments/jobs/{job_id}/{filename}")
+async def scheduler_key_output(
+    request: Request,
+    filename: str,
+    job_id: str = Path(pattern=r"^job_[0-9]{8}_[0-9]{6}_[0-9a-f]{8}$"),
+):
+    owner = await scheduler_key_owner(request)
+    item = load_job(owner, job_id)
+    if not item or filename not in item.outputs or not re.fullmatch(r"[A-Za-z0-9_.-]+", filename) or filename in (".", ".."):
+        raise HTTPException(404, "output not found")
+    path = job_dir(owner, job_id) / filename
+    if not path.is_file():
+        raise HTTPException(404, "output not found")
+    return FileResponse(path, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/jobs")
@@ -230,7 +290,10 @@ async def photocraft_output(ticket: str, filename: str):
 @router.post("/inputs")
 async def upload_input(request: Request, file: UploadFile = File(...)):
     """上传 img2img / edit 参考图（png/jpg/jpeg/webp，≤20MB），返回可引用的 input_id。"""
-    user_key = await current_user_key(request)
+    return await _save_upload(await current_user_key(request), file)
+
+
+async def _save_upload(user_key: str, file: UploadFile):
     data = await file.read()
     try:
         return save_input(user_key, file.filename or "upload.png", data)

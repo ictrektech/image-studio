@@ -61,3 +61,7 @@ compute profile, and runtime parameters.
 | `MODEL_HUB_API_URL` | `http://v-scheduler-model-hub:6005` | V-Scheduler model-management API inside the VOS network; compatible configuration key |
 
 User sessions, generation jobs, uploaded references, and outputs are stored in `${VOS_APP_STORAGE_PATH}/data`, assigned by VOS, and are no longer exposed as a public directory in the install form.
+
+### Model access keys for remote deployments
+
+In V-Scheduler, open **Models & Upstreams → Image Studio → Model settings** on the row for the target node. A VOS administrator can set domains, select capabilities supported by that deployment, and manage a model access key. Copy the complete `image-studio/<model>[@<variant>]@deployment-<id>` model ID. Use it with `POST /v1/images/generations`, `POST /v1/images/edits`, or `POST /v1/videos/generations` as listed by the model, and send the V-Scheduler key as a Bearer token. Use the returned ID with `GET /v1/images/jobs/{id}?model=<encoded-model-id>`; on success download each entry in `outputs` from `GET /v1/images/jobs/{id}/{filename}?model=<encoded-model-id>`. Use the same key and deployment ID for both steps. For request schemas, expected response fields, and errors, open **API documentation** in V-Scheduler.

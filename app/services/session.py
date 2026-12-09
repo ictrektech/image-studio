@@ -4,9 +4,22 @@ import hashlib
 import re
 
 import httpx
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from app.config import settings
+
+
+SCHEDULER_KEY_PREFIX = "scheduler-apikey-"
+
+
+async def scheduler_key_owner(request: Request) -> str:
+    from app.services.scheduler_binding import verify_scheduler_identity
+
+    await verify_scheduler_identity(request.headers.get("authorization", ""))
+    subject = request.headers.get("x-vscheduler-key-subject", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", subject):
+        raise HTTPException(400, "Invalid V-Scheduler key subject")
+    return SCHEDULER_KEY_PREFIX + subject
 
 
 async def current_user_key(request: Request) -> str:
@@ -98,4 +111,6 @@ def first_non_empty(*values: str) -> str:
 
 def sanitize(value: str) -> str:
     clean = re.sub(r"[^a-zA-Z0-9_.-]+", "-", value.strip())
+    if clean.startswith(SCHEDULER_KEY_PREFIX):
+        return "user-" + hashlib.sha256(clean.encode()).hexdigest()
     return clean[:80] or "anonymous"

@@ -78,8 +78,7 @@ def binding_status():
     return {"protocol_version": 1, "configured": True, "binding_revision": config.get("binding_revision"), "approved_model_count": len(config.get("models", {}))}
 
 
-@router.post("/binding")
-async def bind(request: Request):
+async def verify_scheduler_identity(authorization: str) -> None:
     identity_url = os.getenv("VOS_USERINFO_URL")
     if not identity_url:
         port = os.getenv("VOS_API_GW_PORT_INTERNAL", "")
@@ -88,11 +87,11 @@ async def bind(request: Request):
         identity_url = "http://host.docker.internal:" + port + "/v1000/oauth2/userinfo"
     try:
         async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
-            identity = await client.get(identity_url, headers={"Authorization": request.headers.get("authorization", "")})
+            identity = await client.get(identity_url, headers={"Authorization": authorization})
             if identity.status_code == 401 and identity.json().get("error") == "invalid_token":
                 from urllib.parse import urlsplit, urlunsplit
                 endpoint = urlsplit(identity_url)
-                checked = await client.get(urlunsplit((endpoint.scheme, endpoint.netloc, "/v1000/user/check", "", "")), headers={"Authorization": request.headers.get("authorization", "")})
+                checked = await client.get(urlunsplit((endpoint.scheme, endpoint.netloc, "/v1000/user/check", "", "")), headers={"Authorization": authorization})
                 checked.raise_for_status()
                 envelope = checked.json()
                 verified = envelope.get("data", {})
@@ -106,6 +105,11 @@ async def bind(request: Request):
         raise HTTPException(401, "VOS application identity required") from None
     if not isinstance(user, dict) or user.get("sub") != "com.ictrek.v-scheduler" or user.get("enable") != 1:
         raise HTTPException(403, "V-Scheduler application identity required")
+
+
+@router.post("/binding")
+async def bind(request: Request):
+    await verify_scheduler_identity(request.headers.get("authorization", ""))
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)

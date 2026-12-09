@@ -55,3 +55,7 @@ Image Studio 是基于 `stable-diffusion.cpp` 的本地图像生成工作台，�
 | `MODEL_HUB_API_URL` | `http://v-scheduler-model-hub:6005` | VOS 网络内 V-Scheduler 模型管理 API，保留兼容参数名 |
 
 用户会话、生成任务、上传参考图和输出文件写入 VOS 自动分配的 `${VOS_APP_STORAGE_PATH}/data`，不再作为公共目录显示在安装表单中。
+
+### 分节点模型访问 Key
+
+在 V-Scheduler 打开「模型与上游 → Image Studio」，展开目标节点一行的「模型设置」。VOS 管理员可设置领域、选择部署支持的能力并管理模型访问 Key。复制完整的 `image-studio/<model>[@<variant>]@deployment-<id>`，按目录端点通过 `POST /v1/images/generations`、`POST /v1/images/edits` 或 `POST /v1/videos/generations` 提交请求，使用 V-Scheduler Key 作为 Bearer 凭据。提交后用同一把 Key 调用 `GET /v1/images/jobs/{id}?model=<编码后的模型 ID>` 查询状态，成功后按 `outputs` 的文件名调用 `GET /v1/images/jobs/{id}/{filename}?model=<编码后的模型 ID>` 下载。请求字段、状态和错误详见 V-Scheduler 的「API 文档」。

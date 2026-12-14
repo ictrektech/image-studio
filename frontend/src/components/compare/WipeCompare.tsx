@@ -28,7 +28,7 @@ export default function WipeCompare({
   leftSrc, rightSrc, leftAlt, rightAlt, mode, handleLabel, className,
 }: WipeCompareProps) {
   const stageRef = useRef<HTMLDivElement | null>(null)
-  const clipRef = useRef<HTMLDivElement | null>(null)
+  const clipRef = useRef<HTMLImageElement | null>(null)
   const handleRef = useRef<HTMLButtonElement | null>(null)
   const posRef = useRef(50)
   const frameRef = useRef(0)
@@ -124,10 +124,10 @@ export default function WipeCompare({
 
   if (mode === 'side') {
     return (
-      <div className={cn('grid gap-2 md:grid-cols-2', className)}>
+      <div className={cn('grid grid-rows-2 gap-2 md:grid-cols-2 md:grid-rows-1', className)}>
         {[{ src: leftSrc, alt: leftAlt }, { src: rightSrc, alt: rightAlt }].map(item => (
-          <div className="relative grid min-h-[240px] place-items-center overflow-hidden rounded-lg border bg-[#0b1220]" key={item.src}>
-            <img className="block max-h-full w-full object-contain" src={item.src} alt={item.alt} decoding="async" />
+          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border bg-[#0b1220]" key={item.src}>
+            <img className="absolute inset-0 size-full object-contain" src={item.src} alt={item.alt} decoding="async" />
           </div>
         ))}
       </div>
@@ -149,26 +149,26 @@ export default function WipeCompare({
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      {/* 底层：左图完整显示 */}
+      {/* 底层：左图与右图共用同一几何盒（absolute inset-0），保证缩放/位置一致 */}
       <img
-        className="pointer-events-none block max-h-full w-full object-contain"
+        className="pointer-events-none absolute inset-0 size-full object-contain"
         src={leftSrc}
         alt={leftAlt}
         decoding="async"
         loading="eager"
         draggable={false}
       />
-      {/* 上层：右图按位置裁切 / 叠透明度 */}
-      <div ref={clipRef} className="pointer-events-none absolute inset-0" style={{ clipPath: 'inset(0 0 0 50%)' }}>
-        <img
-          className="block size-full object-contain"
-          src={rightSrc}
-          alt={rightAlt}
-          decoding="async"
-          loading="eager"
-          draggable={false}
-        />
-      </div>
+      {/* 上层：右图与左图同几何盒，按位置裁切 / 叠透明度 */}
+      <img
+        ref={clipRef}
+        className="pointer-events-none absolute inset-0 size-full object-contain"
+        style={{ clipPath: 'inset(0 0 0 50%)' }}
+        src={rightSrc}
+        alt={rightAlt}
+        decoding="async"
+        loading="eager"
+        draggable={false}
+      />
       <button
         ref={handleRef}
         type="button"

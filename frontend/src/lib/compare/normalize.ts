@@ -103,7 +103,8 @@ export function normalizeValue(spec: ParamSpec, raw: unknown): NormalizedValue {
     case 'text': {
       const isMultiline = spec.key === 'prompt' || spec.key === 'negative_prompt'
       const value = isMultiline ? normalizeMultiline(String(raw)) : collapseSpaces(String(raw))
-      if (value === '') return UNSET
+      // negative_prompt: '' 是真实值「无负向」，不能折叠成未设置（设计 §4.2 第 3 条）。
+      if (value === '' && spec.key !== 'negative_prompt') return UNSET
       const display = value.length > MAX_TEXT_DISPLAY ? `${value.slice(0, MAX_TEXT_DISPLAY)}…` : value
       return { display, compare: value, unset: false, invalid: false }
     }

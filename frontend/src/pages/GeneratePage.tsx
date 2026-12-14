@@ -25,7 +25,7 @@ import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
-import { repairLegacyL4TDefaults } from '../generationDefaults'
+import { applyRuntimeDefaults, repairLegacyL4TDefaults } from '../generationDefaults'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
 import { filterByCapabilities } from '../lib/compare/buildSnapshot'
@@ -119,7 +119,7 @@ function ParamSection({ title, children }: { title: string; children: ReactNode 
   )
 }
 
-const initialPayload: GeneratePayload = {
+export const initialPayload: GeneratePayload = {
   prompt: 'a cozy mountain cabin at dusk, warm lights, snowy pine trees, cinematic lighting, ultra detailed',
   negative_prompt: 'blurry, low quality, watermark, text, deformed',
   // 默认模型与参数对齐 NX 实测结论（results/nx_model_report.md）：turbo 512/4步/tiling 约 10s 出图
@@ -274,61 +274,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     return variant ? `${model?.name || key} · ${variant.name}` : model?.name || key
   }
 
-  const applyRuntimeDefaults = (base: GeneratePayload, model: ModelInfo | undefined, nextVideoModel: boolean): GeneratePayload => {
-    const defaults = model?.runtime?.defaults || {}
-    return {
-      ...base,
-      width: defaults.width ?? base.width,
-      height: defaults.height ?? base.height,
-      steps: defaults.steps ?? base.steps,
-      cfg_scale: defaults.cfg_scale ?? base.cfg_scale,
-      sampler: defaults.sampler ?? base.sampler,
-      scheduler: defaults.scheduler ?? '',
-      clip_skip: defaults.clip_skip ?? -1,
-      guidance: defaults.guidance ?? 0,
-      img_cfg_scale: defaults.img_cfg_scale ?? 0,
-      eta: defaults.eta ?? 0,
-      flow_shift: defaults.flow_shift ?? 0,
-      high_noise_steps: defaults.high_noise_steps ?? 0,
-      high_noise_cfg_scale: defaults.high_noise_cfg_scale ?? 0,
-      high_noise_sampler: defaults.high_noise_sampler ?? '',
-      slg_scale: defaults.slg_scale ?? 0,
-      skip_layer_start: defaults.skip_layer_start ?? 0.01,
-      skip_layer_end: defaults.skip_layer_end ?? 0.2,
-      rng: defaults.rng ?? '',
-      sampler_rng: defaults.sampler_rng ?? '',
-      prediction: defaults.prediction ?? '',
-      weight_type: defaults.weight_type ?? '',
-      tensor_type_rules: defaults.tensor_type_rules ?? '',
-      cache_mode: defaults.cache_mode ?? '',
-      cache_option: defaults.cache_option ?? '',
-      qwen_image_layers: defaults.qwen_image_layers ?? 0,
-      hires: defaults.hires ?? false,
-      hires_scale: defaults.hires_scale ?? 2,
-      hires_width: defaults.hires_width ?? 0,
-      hires_height: defaults.hires_height ?? 0,
-      hires_steps: defaults.hires_steps ?? 0,
-      hires_denoising_strength: defaults.hires_denoising_strength ?? 0.7,
-      video_frames: defaults.video_frames ?? base.video_frames,
-      fps: defaults.fps ?? base.fps,
-      vae_tiling: defaults.vae_tiling ?? nextVideoModel,
-      vae_tile_size: defaults.vae_tile_size ?? '',
-      vae_tile_overlap: defaults.vae_tile_overlap ?? 0.5,
-      temporal_tiling: defaults.temporal_tiling ?? model?.runtime?.parameters?.temporal_tiling ?? false,
-      temporal_tile_frames: defaults.temporal_tile_frames ?? 4,
-      temporal_tile_overlap: defaults.temporal_tile_overlap ?? 1,
-      max_vram: defaults.max_vram ?? (nextVideoModel ? -2 : 0),
-      stream_layers: defaults.stream_layers ?? nextVideoModel,
-      auto_fit: defaults.auto_fit ?? false,
-      clip_on_cpu: defaults.clip_on_cpu ?? false,
-      offload_to_cpu: defaults.offload_to_cpu ?? false,
-      vae_cpu_fallback: defaults.vae_cpu_fallback ?? nextVideoModel,
-      backend: defaults.backend ?? '',
-      params_backend: defaults.params_backend ?? '',
-      batch_count: nextVideoModel ? 1 : base.batch_count,
-    }
-  }
-
   useEffect(() => {
     if (initializedDefaults.current || !activeModel) return
     initializedDefaults.current = true
@@ -372,11 +317,15 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     const { patch, skipped } = filterByCapabilities(pending.patch, target?.runtime?.parameters)
     const modelKey = pending.modelKey || payload.model_key
     const modelVariant = pending.modelKey ? pending.modelVariant : payload.model_variant
-    setPayload(current => applyRuntimeDefaults(
-      { ...current, ...patch, model_key: modelKey, model_variant: modelVariant },
-      target,
-      target?.runtime?.mode === 'video',
-    ))
+    setPayload(current => {
+      const filled = applyRuntimeDefaults(
+        { ...current, ...patch, model_key: modelKey, model_variant: modelVariant },
+        target,
+        target?.runtime?.mode === 'video',
+      )
+      // 来源侧 patch 最终胜出：即使目标模型的 runtime.defaults 定义了同名字段，也要保留来源值。
+      return { ...filled, ...patch }
+    })
     toast.success(t.compareReused, {
       description: skipped.length ? t.compareSkipped.replace('{n}', String(skipped.length)) : undefined,
     })

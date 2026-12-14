@@ -69,11 +69,12 @@ function CompareSkeleton({ label }: { label: string }) {
  * 首帧不渲染空态文案，接口失败给错误态 + 重试，只有任务真的不存在才是「未记录」。
  */
 export default function CompareView({
-  models, modelsError = '', onRetryModels, t,
+  models, modelsError = '', onRetryModels, onGoGenerate, t,
 }: {
   models: ModelInfo[]
   modelsError?: string
   onRetryModels?: () => void
+  onGoGenerate?: () => void
   t: Dict
 }) {
   const { open, pair, mode } = useCompareState()
@@ -112,6 +113,8 @@ export default function CompareView({
     if (snapshot.seedKind === 'random') toast.info(t.compareSeedRandomReuse)
     // 交给 GeneratePage 的 applyRuntimeDefaults 链路：pendingReuse + nonce
     requestReuse(patch, snapshot.modelKey, snapshot.modelVariant, snapshot.jobId)
+    // 从 JobsPage 等其它 tab 发起复用时，确保生成页挂载来消费 pendingReuse 并出 toast。
+    onGoGenerate?.()
   }
 
   const modeItems = useMemo<{ value: CompareMode; label: string }[]>(() => [
@@ -130,7 +133,7 @@ export default function CompareView({
         rightAlt={`${t.compareRight} · ${right.snapshot.prompt}`}
         mode={mode}
         handleLabel={t.compareWipeHandle}
-        className="max-h-[52vh]"
+        className={mode === 'side' ? undefined : 'h-[52vh]'}
       />
     )
   }, [left.snapshot, right.snapshot, mode, t])

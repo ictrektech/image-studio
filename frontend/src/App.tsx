@@ -244,7 +244,7 @@ export default function App() {
         </DialogContent>
       </Dialog>
       <Toaster />
-      <CompareView models={models} modelsError={modelsError} onRetryModels={refresh} t={t} />
+      <CompareView models={models} modelsError={modelsError} onRetryModels={refresh} onGoGenerate={() => setTab('generate')} t={t} />
     </div>
     </TooltipProvider>
   )

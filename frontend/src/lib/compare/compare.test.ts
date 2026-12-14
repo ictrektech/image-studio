@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { JobRecord, ModelInfo } from '../../api/client'
+import { applyRuntimeDefaults } from '../../generationDefaults'
+import { initialPayload } from '../../pages/GeneratePage'
 import { buildSnapshot, filterByCapabilities, reusePatch } from './buildSnapshot'
 import { diffParams } from './diffParams'
 import { normalizeValue } from './normalize'
-import { PARAM_BY_KEY } from './paramSchema'
+import { PARAM_BY_KEY, PARAM_SCHEMA } from './paramSchema'
 import type { ParamSnapshot } from './types'
 
 function snap(overrides: Partial<ParamSnapshot['params']> = {}, extra: Partial<ParamSnapshot> = {}): ParamSnapshot {
@@ -123,6 +125,26 @@ describe('diffParams：防误报硬规则', () => {
     const { rows } = diffParams(snap({ sampler: 'Euler_A' }), snap({ sampler: ' euler_a ' }))
     expect(rows.find(row => row.key === 'sampler')?.status).toBe('same')
   })
+
+  it('max_vram 按 float 比较：1.5 vs 1.0 判 changed', () => {
+    const { rows } = diffParams(snap({ max_vram: 1.5 }), snap({ max_vram: 1.0 }))
+    expect(rows.find(row => row.key === 'max_vram')?.status).toBe('changed')
+  })
+
+  it('negative_prompt 空串是真实值：blurry vs 空负向判 changed', () => {
+    const { rows } = diffParams(snap({ negative_prompt: 'blurry' }), snap({ negative_prompt: '' }))
+    expect(rows.find(row => row.key === 'negative_prompt')?.status).toBe('changed')
+  })
+})
+
+describe('paramSchema 完整性', () => {
+  it('覆盖 GeneratePage.initialPayload 的全部生成参数键', () => {
+    const expected = new Set(Object.keys(initialPayload).filter(key => key !== 'width' && key !== 'height'))
+    expected.add('size')
+    const actual = new Set(PARAM_SCHEMA.map(spec => String(spec.key)))
+    expect([...expected].filter(key => !actual.has(key))).toEqual([])
+    expect([...actual].filter(key => !expected.has(key))).toEqual([])
+  })
 })
 
 describe('normalizeValue', () => {
@@ -236,5 +258,25 @@ describe('buildSnapshot', () => {
     expect(snapshot.source).toBe('v-router')
     expect(snapshot.unknown).toContain('sampler_rng')
     expect(snapshot.unknown).not.toContain('steps')
+  })
+
+  it('复用链路：buildSnapshot → reusePatch → applyRuntimeDefaults 保留来源参数', () => {
+    const sourced = {
+      ...job,
+      scheduler: 'karras', clip_skip: 2, guidance: 3.5, eta: 0.5,
+      hires: true, hires_scale: 1.5, hires_steps: 18,
+      weight_type: 'q8_0', max_vram: 2, vae_tiling: true, vae_tile_size: '256x256',
+    } as unknown as JobRecord
+    const patch = reusePatch(buildSnapshot(sourced, models))
+    const applied = applyRuntimeDefaults(
+      { ...initialPayload, ...patch, model_key: 'sd15', model_variant: '' },
+      models[0],
+      false,
+    )
+    expect(applied).toMatchObject({
+      scheduler: 'karras', clip_skip: 2, guidance: 3.5, eta: 0.5,
+      hires: true, hires_scale: 1.5, hires_steps: 18,
+      weight_type: 'q8_0', max_vram: 2, vae_tiling: true, vae_tile_size: '256x256',
+    })
   })
 })

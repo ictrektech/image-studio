@@ -82,7 +82,7 @@ export const PARAM_SCHEMA: ParamSpec[] = [
   { key: 'vae_tiling', group: 'memory', kind: 'bool', labelKey: 'vaeTiling', unsetValues: [false] },
   { key: 'vae_tile_size', group: 'memory', kind: 'text', labelKey: 'vaeTileSize', unsetValues: [''], dependsOn: p => !!p.vae_tiling },
   { key: 'vae_tile_overlap', group: 'memory', kind: 'float', precision: 2, labelKey: 'vaeTileOverlap', unsetValues: [0], dependsOn: p => !!p.vae_tiling },
-  { key: 'max_vram', group: 'memory', kind: 'int', labelKey: 'maxVram', unsetValues: [0] },
+  { key: 'max_vram', group: 'memory', kind: 'float', precision: 2, labelKey: 'maxVram', unsetValues: [0] },
   { key: 'stream_layers', group: 'memory', kind: 'bool', labelKey: 'streamLayers', unsetValues: [false] },
   { key: 'auto_fit', group: 'memory', kind: 'bool', labelKey: 'autoFit', unsetValues: [false] },
   { key: 'clip_on_cpu', group: 'memory', kind: 'bool', labelKey: 'clipOnCpu', unsetValues: [false] },

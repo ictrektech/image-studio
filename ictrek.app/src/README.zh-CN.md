@@ -1,5 +1,13 @@
 # Image Studio
 
+## 离线启动
+
+安装完成且镜像已在本机后，断网开机或重启应用会复用本地镜像，平台不再向外部镜像仓库发起拉取。
+
+应用是否启动仍由平台的外部资源就绪门控决定：应用存储空间等必需资源就绪、平台创建 `/var/run/vos/apps/com.ictrek.image-studio` 运行时目录之后，容器才会启动。应用包不自行创建该目录，也不关闭这项门控，避免应用早于存储挂载启动、把数据写入系统盘。V-Scheduler、共享模型目录等本地依赖仍需就绪；首次安装和升级须先准备目标版本镜像。
+
+此启动行为不改变 Image Studio API 的路径、鉴权和请求响应。
+
 从旧版升级时保留应用存储，选择原后端对应的标准 Profile。`amd` 选 `amd-cpu`，`arm` 选 `arm-cpu`，`l4t` 选 `jetson-orin`。`thor` 按设备选择 `jetson-thor` 或 `dgx-spark`，设备仅报告旧 `thor-spark` 标识时选择 `jetson-thor`。API 升级须显式提交新 `profiles`。回退选择旧包对应的 Profile。推理 API 保持一致。
 
 Image Studio 是基于 `stable-diffusion.cpp` 的本地图像生成工作台，提供文生图、

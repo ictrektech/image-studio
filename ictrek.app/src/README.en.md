@@ -1,5 +1,13 @@
 # Image Studio
 
+## Offline startup
+
+Once installation has completed and the images are present locally, booting or restarting the app offline reuses those images, and the platform stops contacting the external registry.
+
+Whether the app starts is still decided by the platform's external-resource readiness gate: containers start only after the app storage space and other required resources are ready and the platform has created the `/var/run/vos/apps/com.ictrek.image-studio` runtime directory. The app package does not create that directory itself and does not disable the gate, so data is not written to the system disk before the storage volume is mounted. Local dependencies such as V-Scheduler and the shared model directory must still be ready, and the target images must be prepared before first installation or an upgrade.
+
+This startup behavior does not change Image Studio API paths, authentication, requests, or responses.
+
 When upgrading, keep the app storage and select the canonical Profile for the current backend. Map `amd` to `amd-cpu`, `arm` to `arm-cpu` and `l4t` to `jetson-orin`. Map `thor` to `jetson-thor` or `dgx-spark` according to the device. If it only advertises the legacy `thor-spark` identifier, select `jetson-thor`. Submit the new `profiles` explicitly for API upgrades. Select the matching old Profile when rolling back. Inference API requests stay the same.
 
 Image Studio is a local image generation workspace powered by

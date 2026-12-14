@@ -102,7 +102,7 @@ services:
       <<: *image-studio-frontend-env
       FRONTEND_IMAGE: ${IMAGE_STUDIO_FRONTEND_AMD_IMAGE}
       BACKEND_IMAGE: ${IMAGE_STUDIO_BACKEND_AMD_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       image-studio-backend-amd:
         condition: service_healthy
@@ -114,7 +114,7 @@ services:
     environment:
       <<: *image-studio-backend-env
       IMAGE_STUDIO_PROFILE: amd
-    pull_policy: always
+    pull_policy: missing
 
   image-studio-frontend-amd-cuda:
     <<: *image-studio-frontend-base
@@ -124,7 +124,7 @@ services:
       <<: *image-studio-frontend-env
       FRONTEND_IMAGE: ${IMAGE_STUDIO_FRONTEND_AMD_IMAGE}
       BACKEND_IMAGE: ${IMAGE_STUDIO_BACKEND_AMD_CUDA_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       image-studio-backend-amd-cuda:
         condition: service_healthy
@@ -138,7 +138,7 @@ services:
       IMAGE_STUDIO_PROFILE: amd-cuda
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-    pull_policy: always
+    pull_policy: missing
 
   image-studio-frontend-arm:
     <<: *image-studio-frontend-base
@@ -148,7 +148,7 @@ services:
       <<: *image-studio-frontend-env
       FRONTEND_IMAGE: ${IMAGE_STUDIO_FRONTEND_ARM_IMAGE}
       BACKEND_IMAGE: ${IMAGE_STUDIO_BACKEND_ARM_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       image-studio-backend-arm:
         condition: service_healthy
@@ -160,7 +160,7 @@ services:
     environment:
       <<: *image-studio-backend-env
       IMAGE_STUDIO_PROFILE: arm
-    pull_policy: always
+    pull_policy: missing
 
   image-studio-frontend-arm-cuda:
     <<: *image-studio-frontend-base
@@ -170,7 +170,7 @@ services:
       <<: *image-studio-frontend-env
       FRONTEND_IMAGE: ${IMAGE_STUDIO_FRONTEND_ARM_IMAGE}
       BACKEND_IMAGE: ${IMAGE_STUDIO_BACKEND_ARM_CUDA_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       image-studio-backend-arm-cuda:
         condition: service_healthy
@@ -184,7 +184,7 @@ services:
       IMAGE_STUDIO_PROFILE: arm-cuda
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-    pull_policy: always
+    pull_policy: missing
 
   image-studio-frontend-l4t:
     <<: *image-studio-frontend-base
@@ -194,7 +194,7 @@ services:
       <<: *image-studio-frontend-env
       FRONTEND_IMAGE: ${IMAGE_STUDIO_FRONTEND_ARM_IMAGE}
       BACKEND_IMAGE: ${IMAGE_STUDIO_BACKEND_L4T_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       image-studio-backend-l4t:
         condition: service_healthy
@@ -208,7 +208,7 @@ services:
       IMAGE_STUDIO_PROFILE: l4t
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-    pull_policy: always
+    pull_policy: missing
 
   image-studio-frontend-thor:
     <<: *image-studio-frontend-base
@@ -218,7 +218,7 @@ services:
       <<: *image-studio-frontend-env
       FRONTEND_IMAGE: ${IMAGE_STUDIO_FRONTEND_ARM_IMAGE}
       BACKEND_IMAGE: ${IMAGE_STUDIO_BACKEND_THOR_IMAGE}
-    pull_policy: always
+    pull_policy: missing
     depends_on:
       image-studio-backend-thor:
         condition: service_healthy
@@ -232,7 +232,7 @@ services:
       IMAGE_STUDIO_PROFILE: thor
       NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
       NVIDIA_DRIVER_CAPABILITIES: ${NVIDIA_DRIVER_CAPABILITIES:-compute,utility}
-    pull_policy: always
+    pull_policy: missing
 
 networks:
   vos_default:

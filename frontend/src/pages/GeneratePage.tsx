@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, CloudUpload, Database, Download, DownloadCloud, ImageIcon, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -28,6 +28,10 @@ import { openInPhotoCraft } from '../api/photoCraft'
 import { repairLegacyL4TDefaults } from '../generationDefaults'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
+import { filterByCapabilities } from '../lib/compare/buildSnapshot'
+import {
+  compareSelectedCount, consumeReuse, openCompare, pushCompareTarget, useCompareState,
+} from '../lib/compare/compareStore'
 
 function formatSize(bytes?: number) {
   if (!bytes) return '-'
@@ -200,7 +204,7 @@ function readInitialPayload(): GeneratePayload {
   return readStoredPayload(key, variantId) || { ...initialPayload, model_key: key || initialPayload.model_key, model_variant: variantId }
 }
 
-export default function GeneratePage({ models, onRefresh, onOpenModels, t }: { models: ModelInfo[]; onRefresh: () => void; onOpenModels: () => void; t: typeof messages['zh-CN'] }) {
+export default function GeneratePage({ models, modelsError = '', onRefresh, onOpenModels, t }: { models: ModelInfo[]; modelsError?: string; onRefresh: () => void; onOpenModels: () => void; t: typeof messages['zh-CN'] }) {
   const [payload, setPayload] = useState<GeneratePayload>(readInitialPayload)
   const hadStoredPayload = useRef(Boolean(readStoredPayload(payload.model_key, payload.model_variant)))
   const initializedDefaults = useRef(false)
@@ -224,6 +228,7 @@ export default function GeneratePage({ models, onRefresh, onOpenModels, t }: { m
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const { confirm, confirmElement } = useConfirm(t)
   const isMobile = useIsMobile()
+  const compareState = useCompareState()
 
   const ig = (label: string, ignored: boolean): ReactNode =>
     ignored ? <>{label}<IgnoredTag>{t.paramIgnoredTag}</IgnoredTag></> : label
@@ -357,6 +362,35 @@ export default function GeneratePage({ models, onRefresh, onOpenModels, t }: { m
     setPayload(applyRuntimeDefaults({ ...payload, ...tpl.payload, model_key: key, model_variant: variant }, entry?.active, entry?.active?.runtime?.mode === 'video'))
   }
 
+  // 对比视图的「用这组参数」：pendingReuse → 跨模型过滤 → applyRuntimeDefaults → toast。
+  // 不走 payload 提升（避免改动整页），只靠 nonce 判断"有新 patch"。
+  useEffect(() => {
+    const pending = compareState.pendingReuse
+    if (!pending) return
+    const entry = imageModels.find(item => item.base.key === pending.modelKey && item.variantId === pending.modelVariant)
+    const target = entry?.active || activeModel
+    const { patch, skipped } = filterByCapabilities(pending.patch, target?.runtime?.parameters)
+    const modelKey = pending.modelKey || payload.model_key
+    const modelVariant = pending.modelKey ? pending.modelVariant : payload.model_variant
+    setPayload(current => applyRuntimeDefaults(
+      { ...current, ...patch, model_key: modelKey, model_variant: modelVariant },
+      target,
+      target?.runtime?.mode === 'video',
+    ))
+    toast.success(t.compareReused, {
+      description: skipped.length ? t.compareSkipped.replace('{n}', String(skipped.length)) : undefined,
+    })
+    consumeReuse(pending.nonce)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compareState.pendingReuse])
+
+  // 图片操作条「加入对比」：已选满 2 张时直接打开对比视图。
+  const addToCompare = (job: JobRecord, output: string) => {
+    pushCompareTarget({ jobId: job.job_id, filename: output })
+    toast.success(t.compareAdded)
+    if (compareSelectedCount() === 2) openCompare()
+  }
+
   useEffect(() => {
     api.listTemplates().then(data => {
       setTemplates(data.templates)
@@ -369,8 +403,7 @@ export default function GeneratePage({ models, onRefresh, onOpenModels, t }: { m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const confirmTplDialog = async () => {
-    const name = tplName.trim()
+  const confirmTplDialog = async () => {    const name = tplName.trim()
     if (!name || !tplDialog) return
     try {
       if (tplDialog.mode === 'rename') {
@@ -629,7 +662,7 @@ export default function GeneratePage({ models, onRefresh, onOpenModels, t }: { m
           </Dialog>
           <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
             <span className={cn('rounded-full p-[3px]', dotColor.halo)}><span className={cn('block size-[7px] rounded-full', dotColor.dot)} /></span>
-            <strong className="whitespace-nowrap text-[11px] text-foreground">{activeModel?.name || selectedModel?.name || t.noModelsConfigured}</strong>
+            <strong className="whitespace-nowrap text-[11px] text-foreground">{activeModel?.name || selectedModel?.name || (modelsError ? t.modelsLoadFailed : t.noModelsConfigured)}</strong>
             <span className="hidden sm:inline">{modelReady ? t.modelReady : modelDownloading ? `${t.modelDownloading} ${modelProgress}%` : modelUsable ? t.modelMissing : t.chooseModelHint}</span>
             {activeModel && <code className="min-w-0 truncate">{activeModel.source} · {activeModel.family} · {formatSize(modelSize(activeModel))}</code>}
             {!modelReady && activeModel && (
@@ -809,6 +842,7 @@ export default function GeneratePage({ models, onRefresh, onOpenModels, t }: { m
                     )}
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => reuseOutput(job, job.outputs[0])}><Wand2 size={14} />{t.continueThread}</Button>}
+                      {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => addToCompare(job, job.outputs[0])}><GitCompareArrows size={14} />{t.compareAdd}</Button>}
                       {job.outputs[0] && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild><a href={api.outputUrl(job.job_id, job.outputs[0])} download><Download size={14} />{t.downloadOutput}</a></Button>}
                       {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => {
                         openInPhotoCraft(job.job_id, job.outputs[0], t.editInPhotoCraft).catch(error => toast.error(error instanceof Error ? error.message : t.generationFailed))

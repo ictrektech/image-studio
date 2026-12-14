@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CloudUpload, Download, Pencil, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { CloudUpload, Download, GitCompareArrows, Pencil, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Panel, PanelTitle } from '@/components/app/panel'
@@ -11,9 +12,17 @@ import { openInPhotoCraft } from '../api/photoCraft'
 import { toast } from 'sonner'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
+import {
+  clearComparePair, openCompare, toggleCompareTarget, useCompareState,
+} from '../lib/compare/compareStore'
 
 export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   const [jobs, setJobs] = useState<JobRecord[]>([])
+  const { pair } = useCompareState()
+  const selectedCount = (pair.left ? 1 : 0) + (pair.right ? 1 : 0)
+  const isPicked = (jobId: string, filename: string) =>
+    (pair.left?.jobId === jobId && pair.left?.filename === filename)
+    || (pair.right?.jobId === jobId && pair.right?.filename === filename)
 
   const load = async () => setJobs(await api.listJobs())
   const { confirm, confirmElement } = useConfirm(t)
@@ -48,6 +57,24 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
         </div>
         <Button variant="outline" onClick={load}><RefreshCw size={15} />{t.refresh}</Button>
       </div>
+      {selectedCount > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-secondary px-2.5 py-2 text-xs">
+          <GitCompareArrows size={14} />
+          <span className="font-medium">{t.compareSelected.replace('{n}', String(selectedCount))}</span>
+          {selectedCount < 2 && <span className="text-muted-foreground">{t.comparePickMore}</span>}
+          <Button
+            size="sm"
+            className="ml-auto h-7 px-2 text-xs"
+            disabled={selectedCount < 2}
+            onClick={openCompare}
+          >
+            <GitCompareArrows size={14} />{t.compareStart}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearComparePair}>
+            <X size={14} />{t.compareClear}
+          </Button>
+        </div>
+      )}
       <div className="grid gap-2">
         {jobs.map(job => {
           const output = job.outputs[0]
@@ -59,13 +86,26 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
               className="grid items-center gap-2.5 rounded-lg border p-2.5 text-xs max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content]"
               key={job.job_id}
             >
-              <div className="grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-[11px] text-muted-foreground">
+              <div className="relative grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-[11px] text-muted-foreground">
                 {output && isVideo ? (
                   <video className="size-full object-cover" src={api.outputUrl(job.job_id, output)} preload="metadata" muted />
                 ) : output ? (
                   <img className="size-full object-cover" src={api.outputUrl(job.job_id, output)} alt="" />
                 ) : (
                   <span>{job.status}</span>
+                )}
+                {output && !isVideo && (
+                  <label
+                    className="absolute left-1 top-1 grid size-5 cursor-pointer place-items-center rounded bg-white/90 shadow-sm dark:bg-slate-900/80"
+                    title={t.compareAdd}
+                  >
+                    <Checkbox
+                      className="size-3.5"
+                      checked={isPicked(job.job_id, output)}
+                      onCheckedChange={() => toggleCompareTarget({ jobId: job.job_id, filename: output })}
+                      aria-label={`${t.compareAdd} ${job.job_id}`}
+                    />
+                  </label>
                 )}
               </div>
               <StatusBadge status={job.status}>{job.status}</StatusBadge>

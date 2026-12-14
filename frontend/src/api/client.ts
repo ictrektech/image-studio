@@ -240,6 +240,17 @@ export interface ImmichUploadRecord {
   updated_at: string
 }
 
+/** HTTP 层错误：带 status 便于调用方区分 404（资源已删除）与 5xx/网络错误。 */
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
 async function requestOnce<T>(path: string, init?: RequestInit): Promise<Response> {
   const token = await getVOSBearerToken().catch(() => null)
   const headers = {
@@ -261,7 +272,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!resp.ok) {
     const text = await resp.text()
-    throw new Error(errorMessage(resp, text))
+    throw new ApiError(errorMessage(resp, text), resp.status)
   }
   return resp.json()
 }

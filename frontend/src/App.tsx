@@ -13,6 +13,8 @@ import GeneratePage from './pages/GeneratePage'
 import ModelsPage from './pages/ModelsPage'
 import JobsPage from './pages/JobsPage'
 import ApiPage from './pages/ApiPage'
+import CompareView from './components/compare/CompareView'
+import { closeCompare, initCompareFromHash } from './lib/compare/compareStore'
 import { messages, useLanguage } from './i18n'
 import appIcon from './assets/icon.png'
 import { useTheme } from './hooks/useTheme'
@@ -29,6 +31,8 @@ const tabs: { key: Tab; icon: typeof ImageIcon; labelKey: 'generate' | 'models' 
 export default function App() {
   const [tab, setTab] = useState<Tab>('generate')
   const [models, setModels] = useState<ModelInfo[]>([])
+  // 模型列表加载失败单独记（与整页服务错误分开）：模型名/能力判定要降级，且给重试
+  const [modelsError, setModelsError] = useState('')
   const [about, setAbout] = useState<AboutInfo | null>(null)
   const [error, setError] = useState('')
   const { locale } = useLanguage()
@@ -43,8 +47,10 @@ export default function App() {
     let nextError = ''
     try {
       setModels(await api.listModels())
+      setModelsError('')
     } catch (e: any) {
-      nextError = e.message || t.serviceUnavailable
+      // 不把裸状态码当数据渲染：主文案走 i18n，状态码只作技术细节
+      setModelsError(e?.status ? `HTTP ${e.status}` : (e?.message || ''))
     }
 
     try {
@@ -63,6 +69,17 @@ export default function App() {
   useEffect(() => {
     refresh()
   }, [refresh])
+
+  // 对比视图的 hash 还原（#compare?left=…&right=…&mode=…）：刷新/分享后直接可看；
+  // 浏览器后退把 hash 去掉时关闭弹层，避免"地址栏已无对比但窗口还在"。
+  useEffect(() => {
+    initCompareFromHash()
+    const onPopState = () => {
+      if (!window.location.hash.startsWith('#compare')) closeCompare()
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   useEffect(() => {
     if (!models.some(model => model.status === 'downloading')) return
@@ -166,6 +183,19 @@ export default function App() {
           </TabsList>
         </Tabs>
       </nav>
+      {modelsError && (
+        <div className="shrink-0 px-4 pt-3">
+          <Alert variant="destructive" className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
+            <AlertTriangle />
+            <AlertDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+              <span className="font-semibold">{t.modelsLoadFailed}</span>
+              <span>{t.modelsLoadFailedDetail}</span>
+              {modelsError && <code className="font-mono text-[10px] opacity-80">{modelsError}</code>}
+              <Button size="xs" variant="outline" className="ml-auto" onClick={refresh}>{t.retry}</Button>
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
       {error && (
         <div className="shrink-0 px-4 pt-3">
           <Alert variant="destructive" className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
@@ -175,7 +205,7 @@ export default function App() {
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === 'generate' && <GeneratePage models={models} onRefresh={refresh} onOpenModels={() => setTab('models')} t={t} />}
+        {tab === 'generate' && <GeneratePage models={models} modelsError={modelsError} onRefresh={refresh} onOpenModels={() => setTab('models')} t={t} />}
         {tab !== 'generate' && (
           <div className="p-3 pb-6 md:px-3">
             {tab === 'models' && <ModelsPage models={models} onRefresh={refresh} t={t} />}
@@ -214,6 +244,7 @@ export default function App() {
         </DialogContent>
       </Dialog>
       <Toaster />
+      <CompareView models={models} modelsError={modelsError} onRetryModels={refresh} t={t} />
     </div>
     </TooltipProvider>
   )

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { JobRecord, ModelInfo } from '../../api/client'
-import { applyRuntimeDefaults } from '../../generationDefaults'
+import type { GeneratePayload, JobRecord, ModelInfo } from '../../api/client'
+import { applyRuntimeDefaults, switchModelDefaults } from '../../generationDefaults'
+import { resolveReuse } from './reuseApply'
 import { initialPayload } from '../../pages/GeneratePage'
 import { buildSnapshot, filterByCapabilities, reusePatch } from './buildSnapshot'
 import { diffParams } from './diffParams'
@@ -260,7 +261,7 @@ describe('buildSnapshot', () => {
     expect(snapshot.unknown).not.toContain('steps')
   })
 
-  it('复用链路：buildSnapshot → reusePatch → applyRuntimeDefaults 保留来源参数', () => {
+  it('复用链路：buildSnapshot → reusePatch → applyRuntimeDefaults → 回贴 patch 保留来源参数', () => {
     const sourced = {
       ...job,
       scheduler: 'karras', clip_skip: 2, guidance: 3.5, eta: 0.5,
@@ -268,15 +269,109 @@ describe('buildSnapshot', () => {
       weight_type: 'q8_0', max_vram: 2, vae_tiling: true, vae_tile_size: '256x256',
     } as unknown as JobRecord
     const patch = reusePatch(buildSnapshot(sourced, models))
-    const applied = applyRuntimeDefaults(
+    const filled = applyRuntimeDefaults(
       { ...initialPayload, ...patch, model_key: 'sd15', model_variant: '' },
       models[0],
       false,
     )
+    // 兜底已恢复常量默认值，来源参数必须靠最后回贴 patch 生效（与 GeneratePage 一致）
+    const applied = { ...filled, ...patch }
     expect(applied).toMatchObject({
       scheduler: 'karras', clip_skip: 2, guidance: 3.5, eta: 0.5,
       hires: true, hires_scale: 1.5, hires_steps: 18,
       weight_type: 'q8_0', max_vram: 2, vae_tiling: true, vae_tile_size: '256x256',
+    })
+  })
+})
+
+describe('模型切换重置与复用守卫', () => {
+  const modelWith = (
+    key: string,
+    defaults: Partial<GeneratePayload> = {},
+    parameters?: Record<string, boolean>,
+  ): ModelInfo => ({
+    key, name: key, model_id: key, source: 'local', family: 'sd', capabilities: ['txt2img'],
+    preferred: false, description: '', expected_files: [], access_path: `/models/${key}.gguf`,
+    status: 'ready',
+    runtime: { defaults, parameters },
+  })
+
+  const oldModel = modelWith('l4t', {
+    weight_type: 'q4_0', max_vram: 2, backend: 'cuda', params_backend: 'cuda',
+    cache_mode: 'easycache', cache_option: 'opt', tensor_type_rules: 'q4_0=f32',
+    hires: true, hires_steps: 18, vae_tile_size: '256x256', vae_tile_overlap: 0.8,
+    temporal_tiling: true, temporal_tile_frames: 8,
+  })
+  const plainModel = modelWith('plain')
+  const entries = [oldModel, plainModel].map(model => ({ base: model, variantId: '', active: model }))
+
+  it('换到无这些默认值的模型：模型专属字段回到新模型默认/空值', () => {
+    const withOldDefaults = applyRuntimeDefaults({ ...initialPayload, model_key: 'l4t' }, oldModel, false)
+    expect(withOldDefaults.weight_type).toBe('q4_0')
+    const switched = switchModelDefaults(
+      withOldDefaults,
+      { key: 'plain', variantId: '', model: plainModel },
+      null,
+    )
+    expect(switched).toMatchObject({
+      model_key: 'plain',
+      weight_type: '', max_vram: 0, backend: '', params_backend: '',
+      cache_mode: '', cache_option: '', tensor_type_rules: '',
+      hires: false, hires_steps: 0, vae_tile_size: '', vae_tile_overlap: 0.5,
+      temporal_tiling: false, temporal_tile_frames: 4,
+    })
+  })
+
+  it('换到自带默认值的模型：采用新模型的默认值', () => {
+    const next = modelWith('next', { weight_type: 'f16', max_vram: 1.5, hires: true, hires_steps: 12, backend: 'cpu' })
+    const switched = switchModelDefaults(
+      { ...initialPayload, model_key: 'l4t', weight_type: 'q4_0', max_vram: 2 },
+      { key: 'next', variantId: '', model: next },
+      null,
+    )
+    expect(switched).toMatchObject({
+      weight_type: 'f16', max_vram: 1.5, hires: true, hires_steps: 12, backend: 'cpu',
+    })
+  })
+
+  it('同一模型内改参数后再切换回来：恢复本地存储，不丢用户编辑', () => {
+    const edited: GeneratePayload = {
+      ...initialPayload, model_key: 'l4t', weight_type: 'q5_0', max_vram: 3, hires: true, prompt: 'my edit',
+    }
+    const restored = switchModelDefaults(
+      { ...initialPayload, model_key: 'plain' },
+      { key: 'l4t', variantId: '', model: oldModel },
+      edited,
+    )
+    expect(restored).toBe(edited)
+  })
+
+  it('换模型保留用户改过的提示词与核心输入', () => {
+    const edited: GeneratePayload = { ...initialPayload, prompt: 'my prompt', negative_prompt: 'bad', seed: 123 }
+    const switched = switchModelDefaults(edited, { key: 'plain', variantId: '', model: plainModel }, null)
+    expect(switched.prompt).toBe('my prompt')
+    expect(switched.negative_prompt).toBe('bad')
+    expect(switched.seed).toBe(123)
+  })
+
+  it('来源模型不在列表（已删 / v-router）：resolveReuse 返回 unavailable，不产生 payload 更新', () => {
+    const resolved = resolveReuse({ patch: { steps: 30 }, modelKey: 'removed-model', modelVariant: '' }, entries)
+    expect(resolved.status).toBe('unavailable')
+    expect('update' in resolved).toBe(false)
+  })
+
+  it('来源模型存在：按目标能力过滤并回贴来源 patch', () => {
+    const target = modelWith('sd15', { cfg_scale: 1, weight_type: '' }, { strength: false })
+    const resolved = resolveReuse(
+      { patch: { cfg_scale: 7, strength: 0.75, weight_type: 'q8_0', steps: 30 }, modelKey: 'sd15', modelVariant: '' },
+      [{ base: target, variantId: '', active: target }],
+    )
+    expect(resolved.status).toBe('applied')
+    if (resolved.status !== 'applied') return
+    expect(resolved.skipped).toEqual(['strength'])
+    const next = resolved.update({ ...initialPayload, model_key: 'other', strength: 0.5 })
+    expect(next).toMatchObject({
+      model_key: 'sd15', model_variant: '', cfg_scale: 7, weight_type: 'q8_0', steps: 30, strength: 0.5,
     })
   })
 })

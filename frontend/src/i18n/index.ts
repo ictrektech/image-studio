@@ -440,6 +440,8 @@ const zh = {
   compareSourceRemote: '远端模型参数不可直接比较，仅核心字段有意义',
   compareLoading: '加载对比…',
   compareClose: '关闭对比',
+  compareNone: '无',
+  compareReuseUnavailable: '来源模型已不可用，未复用',
 }
 
 const zhTW: typeof zh = {
@@ -881,6 +883,8 @@ const zhTW: typeof zh = {
   compareSourceRemote: '遠端模型參數不可直接比較，僅核心欄位有意義',
   compareLoading: '載入對比…',
   compareClose: '關閉對比',
+  compareNone: '無',
+  compareReuseUnavailable: '來源模型已不可用，未複用',
 }
 
 const en: typeof zh = {
@@ -1322,6 +1326,8 @@ const en: typeof zh = {
   compareModelUnknown: 'Unknown model',
   compareModelListMissing: 'Model list not loaded: showing model keys and skipping capability checks.',
   compareClose: 'Close comparison',
+  compareNone: 'None',
+  compareReuseUnavailable: 'Source model is no longer available; nothing was reused',
 }
 
 export const messages = { 'zh-CN': zh, 'zh-TW': zhTW, en }

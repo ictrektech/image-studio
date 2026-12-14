@@ -44,12 +44,14 @@ function cellText(row: DiffRow, side: 'left' | 'right', t: Dict): string {
   const value = side === 'left' ? row.left : row.right
   if (value) return value
   if (row.status === 'unset-value') return t.compareDefaultValue
-  return '—'
+  if (row.status === 'missing' || row.status === 'not-applicable') return '—'
+  // negative_prompt: '' 是真实值「无负向」，不是「未记录」
+  return t.compareNone
 }
 
 /**
  * 参数并排差异表：按组折叠、「只看差异」、not-applicable 默认折叠、
- * 未记录显示「—」。颜色不是唯一信号：每行带状态徽标与 sr-only 文本。
+ * 未记录显示「—」、空字符串显示「无」。颜色不是唯一信号：每行带状态徽标与 sr-only 文本。
  */
 export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; summary: DiffSummary; t: Dict }) {
   const [onlyDiff, setOnlyDiff] = useState(false)

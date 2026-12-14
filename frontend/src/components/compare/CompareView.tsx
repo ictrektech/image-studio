@@ -227,7 +227,7 @@ export default function CompareView({
           <div className="grid flex-1 place-items-center gap-2 rounded-lg border border-destructive/40 p-4 text-center text-xs text-muted-foreground">
             <p className="font-semibold text-destructive">{t.compareLoadFailed}</p>
             <code className="max-w-full break-all font-mono text-[10px] text-muted-foreground">{loadErrors[0]}</code>
-            <Button size="sm" variant="outline" className="mt-1" onClick={() => setAttempt(value => value + 1)}>{t.retry}</Button>
+            <Button size="sm" variant="outline" className="mt-1" onClick={() => { setSides(null); setAttempt(value => value + 1) }}>{t.retry}</Button>
           </div>
         ) : (
           <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-hidden">

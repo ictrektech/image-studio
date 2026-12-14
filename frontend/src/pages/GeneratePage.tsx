@@ -25,10 +25,10 @@ import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
-import { applyRuntimeDefaults, repairLegacyL4TDefaults } from '../generationDefaults'
+import { applyRuntimeDefaults, repairLegacyL4TDefaults, switchModelDefaults } from '../generationDefaults'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
-import { filterByCapabilities } from '../lib/compare/buildSnapshot'
+import { resolveReuse } from '../lib/compare/reuseApply'
 import {
   compareSelectedCount, consumeReuse, openCompare, pushCompareTarget, useCompareState,
 } from '../lib/compare/compareStore'
@@ -312,22 +312,15 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   useEffect(() => {
     const pending = compareState.pendingReuse
     if (!pending) return
-    const entry = imageModels.find(item => item.base.key === pending.modelKey && item.variantId === pending.modelVariant)
-    const target = entry?.active || activeModel
-    const { patch, skipped } = filterByCapabilities(pending.patch, target?.runtime?.parameters)
-    const modelKey = pending.modelKey || payload.model_key
-    const modelVariant = pending.modelKey ? pending.modelVariant : payload.model_variant
-    setPayload(current => {
-      const filled = applyRuntimeDefaults(
-        { ...current, ...patch, model_key: modelKey, model_variant: modelVariant },
-        target,
-        target?.runtime?.mode === 'video',
-      )
-      // 来源侧 patch 最终胜出：即使目标模型的 runtime.defaults 定义了同名字段，也要保留来源值。
-      return { ...filled, ...patch }
-    })
+    const resolved = resolveReuse(pending, imageModels)
+    if (resolved.status === 'unavailable') {
+      toast.error(t.compareReuseUnavailable)
+      consumeReuse(pending.nonce)
+      return
+    }
+    setPayload(resolved.update)
     toast.success(t.compareReused, {
-      description: skipped.length ? t.compareSkipped.replace('{n}', String(skipped.length)) : undefined,
+      description: resolved.skipped.length ? t.compareSkipped.replace('{n}', String(resolved.skipped.length)) : undefined,
     })
     consumeReuse(pending.nonce)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -380,17 +373,11 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     const [key, variantId = ''] = value.split('::')
     const base = models.find(model => model.key === key)
     const next = variantId ? base?.variants?.find(variant => variant.id === variantId) : base
-    const nextVideoModel = next?.runtime?.mode === 'video'
-    const stored = readStoredPayload(key, variantId)
-    if (stored) {
-      setPayload(stored)
-      return
-    }
-    setPayload(applyRuntimeDefaults({
-      ...payload,
-      model_key: key,
-      model_variant: variantId,
-    }, next, Boolean(nextVideoModel)))
+    setPayload(switchModelDefaults(
+      payload,
+      { key, variantId, model: next },
+      readStoredPayload(key, variantId),
+    ))
   }
 
   const resetCurrentModelDefaults = () => {

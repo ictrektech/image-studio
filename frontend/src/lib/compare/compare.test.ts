@@ -373,6 +373,17 @@ describe('模型切换重置与复用守卫', () => {
       .toEqual({ status: 'missing-model', explicit: true })
   })
 
+  it('模板显式指定有效模型：写入 model_key/model_variant 并触发默认值推导', () => {
+    const resolved = resolveTemplateApply(
+      { ...initialPayload, model_key: 'plain', model_variant: '' },
+      { model_key: 'l4t', model_variant: '', steps: 12 },
+      entries,
+    )
+    expect(resolved.status).toBe('applied')
+    if (resolved.status !== 'applied') return
+    expect(resolved.payload).toMatchObject({ model_key: 'l4t', model_variant: '', steps: 12, weight_type: 'q4_0', max_vram: 2 })
+  })
+
   it('模板正常套用：未指定模型沿用当前模型并触发默认值推导', () => {
     const resolved = resolveTemplateApply(
       { ...initialPayload, model_key: 'l4t', model_variant: '' },

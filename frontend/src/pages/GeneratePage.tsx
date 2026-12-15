@@ -221,6 +221,8 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const [tplName, setTplName] = useState('')
   const [tplDialog, setTplDialog] = useState<{ mode: 'create' } | { mode: 'rename'; tpl: TemplateInfo } | null>(null)
   const appliedReuseNonce = useRef<number | null>(null)
+  const appliedDefaultTpl = useRef(false)
+  const [pendingDefaultTpl, setPendingDefaultTpl] = useState<TemplateInfo | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [qsOpen, setQsOpen] = useState(true)
   const [negOpen, setNegOpen] = useState(false)
@@ -318,9 +320,10 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     const pending = compareState.pendingReuse
     if (!pending || appliedReuseNonce.current === pending.nonce) return
     const resolved = resolveReuse(pending, imageModels)
-    if (resolved.status === 'not-ready') return
+    // 列表未就绪先等；若模型拉取已报错，则按不可用收尾，避免 pendingReuse 永远悬空。
+    if (resolved.status === 'not-ready' && !modelsError) return
     appliedReuseNonce.current = pending.nonce
-    if (resolved.status === 'unavailable') {
+    if (resolved.status === 'unavailable' || resolved.status === 'not-ready') {
       toast.error(t.compareReuseUnavailable)
       consumeReuse(pending.nonce)
       return
@@ -331,7 +334,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     })
     consumeReuse(pending.nonce)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareState.pendingReuse, imageModels])
+  }, [compareState.pendingReuse, imageModels, modelsError])
 
   // 图片操作条「加入对比」：已选满 2 张时直接打开对比视图。
   const addToCompare = (job: JobRecord, output: string) => {
@@ -347,10 +350,21 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
       // 首次使用（无本地选择记录）时应用平台默认模板
       const pristine = !localStorage.getItem(SELECTED_MODEL_STORAGE_KEY)
       const tpl = data.default_template ? data.templates.find(item => item.id === data.default_template) : null
-      if (pristine && tpl) applyTemplate(tpl)
+      if (pristine && tpl) setPendingDefaultTpl(tpl)
     }).catch(() => { /* 模板加载失败不阻塞主流程 */ })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 首次使用的默认模板要等模型列表就绪、且当前 payload 的模型已被守卫 effect 校正后再套用
+  // （挂载首帧 models 为空，闭包里的 imageModels 还是空）。
+  useEffect(() => {
+    if (!pendingDefaultTpl || !imageModels.length || appliedDefaultTpl.current) return
+    if (!imageModels.some(entry => entry.base.key === payload.model_key && entry.variantId === payload.model_variant)) return
+    appliedDefaultTpl.current = true
+    applyTemplate(pendingDefaultTpl)
+    setPendingDefaultTpl(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingDefaultTpl, imageModels, payload.model_key, payload.model_variant])
 
   const confirmTplDialog = async () => {    const name = tplName.trim()
     if (!name || !tplDialog) return

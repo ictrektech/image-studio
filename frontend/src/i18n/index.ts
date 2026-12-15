@@ -442,6 +442,7 @@ const zh = {
   compareClose: '关闭对比',
   compareNone: '无',
   compareReuseUnavailable: '来源模型已不可用，未复用',
+  templateModelUnavailable: '模板指定的模型已不可用，未应用',
 }
 
 const zhTW: typeof zh = {
@@ -885,6 +886,7 @@ const zhTW: typeof zh = {
   compareClose: '關閉對比',
   compareNone: '無',
   compareReuseUnavailable: '來源模型已不可用，未複用',
+  templateModelUnavailable: '範本指定的模型已不可用，未套用',
 }
 
 const en: typeof zh = {
@@ -1328,6 +1330,7 @@ const en: typeof zh = {
   compareClose: 'Close comparison',
   compareNone: 'None',
   compareReuseUnavailable: 'Source model is no longer available; nothing was reused',
+  templateModelUnavailable: 'The template model is no longer available; nothing was applied',
 }
 
 export const messages = { 'zh-CN': zh, 'zh-TW': zhTW, en }

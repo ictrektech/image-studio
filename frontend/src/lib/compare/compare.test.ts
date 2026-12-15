@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GeneratePayload, JobRecord, ModelInfo } from '../../api/client'
-import { applyRuntimeDefaults, switchModelDefaults } from '../../generationDefaults'
+import { applyRuntimeDefaults, resolveTemplateApply, switchModelDefaults } from '../../generationDefaults'
 import { resolveReuse } from './reuseApply'
 import { initialPayload } from '../../pages/GeneratePage'
 import { buildSnapshot, filterByCapabilities, reusePatch } from './buildSnapshot'
@@ -354,10 +354,34 @@ describe('模型切换重置与复用守卫', () => {
     expect(switched.seed).toBe(123)
   })
 
+  it('模型列表未就绪（空列表）：resolveReuse 返回 not-ready，不产生 payload 更新', () => {
+    const resolved = resolveReuse({ patch: { steps: 30 }, modelKey: 'sd15', modelVariant: '' }, [])
+    expect(resolved.status).toBe('not-ready')
+    expect('update' in resolved).toBe(false)
+  })
+
   it('来源模型不在列表（已删 / v-router）：resolveReuse 返回 unavailable，不产生 payload 更新', () => {
     const resolved = resolveReuse({ patch: { steps: 30 }, modelKey: 'removed-model', modelVariant: '' }, entries)
     expect(resolved.status).toBe('unavailable')
     expect('update' in resolved).toBe(false)
+  })
+
+  it('模板指定模型不可用（含列表未就绪）：resolveTemplateApply 不改 payload', () => {
+    expect(resolveTemplateApply(initialPayload, { model_key: 'removed-model', steps: 12 }, entries))
+      .toEqual({ status: 'missing-model', explicit: true })
+    expect(resolveTemplateApply(initialPayload, { model_key: 'sd15', steps: 12 }, []))
+      .toEqual({ status: 'missing-model', explicit: true })
+  })
+
+  it('模板正常套用：未指定模型沿用当前模型并触发默认值推导', () => {
+    const resolved = resolveTemplateApply(
+      { ...initialPayload, model_key: 'l4t', model_variant: '' },
+      { steps: 12 },
+      entries,
+    )
+    expect(resolved.status).toBe('applied')
+    if (resolved.status !== 'applied') return
+    expect(resolved.payload).toMatchObject({ model_key: 'l4t', steps: 12, weight_type: 'q4_0', max_vram: 2 })
   })
 
   it('来源模型存在：按目标能力过滤并回贴来源 patch', () => {

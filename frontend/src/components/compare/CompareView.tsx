@@ -38,7 +38,7 @@ function formatTime(iso: string): string {
 /** 加载中骨架：2 张卡片 + 参数表的轮廓，避免先闪「请选择两张图片」再变内容。 */
 function CompareSkeleton({ label }: { label: string }) {
   return (
-    <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-hidden" aria-busy="true">
+    <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-y-auto" aria-busy="true">
       <div className="flex min-w-0 flex-col gap-2">
         <div className="min-h-[240px] animate-pulse rounded-lg border bg-secondary/60" />
         <div className="grid gap-2 sm:grid-cols-2">
@@ -230,7 +230,7 @@ export default function CompareView({
             <Button size="sm" variant="outline" className="mt-1" onClick={() => { setSides(null); setAttempt(value => value + 1) }}>{t.retry}</Button>
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-hidden">
+          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-y-auto">
             <div className="flex min-w-0 flex-col gap-2">
               {stage ?? (
                 <div className="grid min-h-[240px] place-items-center rounded-lg border border-dashed px-3 text-center text-xs text-muted-foreground">

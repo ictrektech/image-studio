@@ -84,6 +84,40 @@ export function switchModelDefaults(
   )
 }
 
+/** 模板套用所需的模型条目最小形状（与 GeneratePage 展平后的 imageModels 一致）。 */
+export interface TemplateModelEntry {
+  base: { key: string }
+  variantId: string
+  active: ModelInfo
+}
+
+export type TemplateApplyResult =
+  | { status: 'missing-model'; explicit: boolean }
+  | { status: 'applied'; payload: GeneratePayload }
+
+/**
+ * 解析模板套用：模板指定模型（key + variant）时必须存在于当前模型列表，否则不动 payload；
+ * 模板未指定模型时沿用当前选中模型，同样要求它仍在列表里（列表未就绪也不写坏 model_key）。
+ */
+export function resolveTemplateApply(
+  current: GeneratePayload,
+  templatePayload: Partial<GeneratePayload>,
+  entries: TemplateModelEntry[],
+): TemplateApplyResult {
+  const explicit = Boolean(templatePayload.model_key)
+  const key = templatePayload.model_key || current.model_key
+  const variant = templatePayload.model_key
+    ? (templatePayload.model_variant || '')
+    : (templatePayload.model_variant ?? current.model_variant ?? '')
+  const entry = entries.find(item => item.base.key === key && item.variantId === variant)
+  if (!entry) return { status: 'missing-model', explicit }
+  const merged = { ...current, ...templatePayload, model_key: key, model_variant: variant }
+  return {
+    status: 'applied',
+    payload: applyRuntimeDefaults(merged, entry.active, entry.active.runtime?.mode === 'video'),
+  }
+}
+
 /** Migrate the two previously published automatic L4T presets, preserving custom input. */
 export function repairLegacyL4TDefaults(current: GeneratePayload, defaults: Partial<GeneratePayload>): GeneratePayload {
   if (current.model_key !== 'sd-turbo' || current.model_variant || defaults.weight_type !== 'q4_0'

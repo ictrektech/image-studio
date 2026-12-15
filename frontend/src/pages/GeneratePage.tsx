@@ -25,7 +25,7 @@ import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
-import { applyRuntimeDefaults, repairLegacyL4TDefaults, switchModelDefaults } from '../generationDefaults'
+import { applyRuntimeDefaults, repairLegacyL4TDefaults, resolveTemplateApply, switchModelDefaults } from '../generationDefaults'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
 import { resolveReuse } from '../lib/compare/reuseApply'
@@ -220,6 +220,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const [defaultTplId, setDefaultTplId] = useState('')
   const [tplName, setTplName] = useState('')
   const [tplDialog, setTplDialog] = useState<{ mode: 'create' } | { mode: 'rename'; tpl: TemplateInfo } | null>(null)
+  const appliedReuseNonce = useRef<number | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [qsOpen, setQsOpen] = useState(true)
   const [negOpen, setNegOpen] = useState(false)
@@ -301,18 +302,24 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   }, [imageModels, payload])
 
   const applyTemplate = (tpl: TemplateInfo) => {
-    const key = tpl.payload.model_key || payload.model_key
-    const variant = tpl.payload.model_variant || ''
-    const entry = imageModels.find(e => e.base.key === key && e.variantId === variant)
-    setPayload(applyRuntimeDefaults({ ...payload, ...tpl.payload, model_key: key, model_variant: variant }, entry?.active, entry?.active?.runtime?.mode === 'video'))
+    const result = resolveTemplateApply(payload, tpl.payload, imageModels)
+    if (result.status !== 'applied') {
+      if (result.explicit) toast.error(t.templateModelUnavailable)
+      return
+    }
+    setPayload(result.payload)
   }
 
   // 对比视图的「用这组参数」：pendingReuse → 跨模型过滤 → applyRuntimeDefaults → toast。
   // 不走 payload 提升（避免改动整页），只靠 nonce 判断"有新 patch"。
+  // ref 记录已处理 nonce：StrictMode 下 effect 双执行时同一 nonce 只应用/提示一次；
+  // not-ready 不标记，等 imageModels 加载后依赖变化自动重跑并补处理。
   useEffect(() => {
     const pending = compareState.pendingReuse
-    if (!pending) return
+    if (!pending || appliedReuseNonce.current === pending.nonce) return
     const resolved = resolveReuse(pending, imageModels)
+    if (resolved.status === 'not-ready') return
+    appliedReuseNonce.current = pending.nonce
     if (resolved.status === 'unavailable') {
       toast.error(t.compareReuseUnavailable)
       consumeReuse(pending.nonce)
@@ -324,7 +331,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     })
     consumeReuse(pending.nonce)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareState.pendingReuse])
+  }, [compareState.pendingReuse, imageModels])
 
   // 图片操作条「加入对比」：已选满 2 张时直接打开对比视图。
   const addToCompare = (job: JobRecord, output: string) => {

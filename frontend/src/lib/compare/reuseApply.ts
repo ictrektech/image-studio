@@ -11,20 +11,23 @@ export interface ReuseModelEntry {
 }
 
 export type ReuseResolution =
+  | { status: 'not-ready' }
   | { status: 'unavailable' }
   | { status: 'applied'; update: (current: GeneratePayload) => GeneratePayload; skipped: string[] }
 
 /**
  * 解析对比视图的「用这组参数」。
  *
- * 来源模型必须仍在可选模型列表里（匹配 key + variant）：已删模型 / v-router / 列表未就绪
- * 一律返回 unavailable，调用方只提示并消费 nonce，绝不写入不存在的 model_key——否则会被
- * GeneratePage 的兜底 effect 整体重置成第一个模型的默认值。
+ * 模型列表尚未加载（entries 为空）时返回 not-ready：调用方保持 pending，等列表到位后自动重跑，
+ * 不消费 nonce 也不报错。列表非空但来源模型（key + variant）已不在其中才返回 unavailable，
+ * 调用方提示并消费 nonce，绝不写入不存在的 model_key——否则会被 GeneratePage 的兜底 effect
+ * 整体重置成第一个模型的默认值。
  */
 export function resolveReuse(
   pending: Pick<PendingReuse, 'patch' | 'modelKey' | 'modelVariant'>,
   entries: ReuseModelEntry[],
 ): ReuseResolution {
+  if (entries.length === 0) return { status: 'not-ready' }
   const entry = entries.find(item => item.base.key === pending.modelKey && item.variantId === pending.modelVariant)
   if (!entry) return { status: 'unavailable' }
   const target = entry.active

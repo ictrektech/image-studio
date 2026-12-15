@@ -60,7 +60,11 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <Button
             variant={selecting ? 'ghost' : 'outline'}
-            onClick={() => setSelecting(prev => !prev)}
+            onClick={() => {
+              // 取消对比 = 退出选择态并清空已选，避免旧的选中高亮/勾选残留
+              if (selecting) clearComparePair()
+              setSelecting(prev => !prev)
+            }}
           >
             {selecting ? <X size={15} /> : <GitCompareArrows size={15} />}
             {selecting ? t.compareExit : t.compareEnter}
@@ -101,7 +105,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           const picked = selectable && isPicked(job.job_id, output)
           return (
             <div
-              className={`grid items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-colors max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content] ${picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
+              className={`grid items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-colors max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content] ${selecting && picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
               key={job.job_id}
             >
               <div className="relative grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-[11px] text-muted-foreground">

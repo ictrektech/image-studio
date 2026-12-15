@@ -150,14 +150,15 @@ export function openCompare() {
   setState({ open: true })
 }
 
+/** 关闭对比视图同时清空已选：再次打开对比或从生成页「加入对比」都从头开始，不残留上次的选中。 */
 export function closeCompare() {
-  setState({ open: false })
+  setState({ open: false, pair: {} })
 }
 
 /** 从对比视图发起"用这组参数"：由 App 渲染的 GeneratePage 消费。 */
 export function requestReuse(patch: Partial<GeneratePayload>, modelKey: string, modelVariant: string, sourceJobId: string) {
   nonce += 1
-  setState({ pendingReuse: { patch, modelKey, modelVariant, sourceJobId, nonce }, open: false })
+  setState({ pendingReuse: { patch, modelKey, modelVariant, sourceJobId, nonce }, open: false, pair: {} })
 }
 
 export function consumeReuse(reuseNonce: number) {

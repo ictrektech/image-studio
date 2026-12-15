@@ -41,6 +41,7 @@ function notApplicableKeys(model: ModelInfo | undefined): string[] {
  */
 export function buildSnapshot(job: JobRecord, models: ModelInfo[], filename?: string): ParamSnapshot {
   const model = findModel(models, job.model_key, job.model_variant)
+  const targetFilename = filename || job.outputs[0] || ''
   const params: Partial<GeneratePayload> = {}
   for (const spec of PARAM_SCHEMA) {
     if (spec.key === 'size') continue
@@ -49,13 +50,31 @@ export function buildSnapshot(job: JobRecord, models: ModelInfo[], filename?: st
     if (value !== undefined) params[key] = value as never
   }
 
-  const unknown = isVRouterJob(job)
-    ? PARAM_SCHEMA.filter(spec => !spec.hidden && !V_ROUTER_RECORDED.has(String(spec.key))).map(spec => String(spec.key))
-    : []
+  // P1：metadata.parameters.recorded_fields 精确判定 missing；老任务（无该字段）退回 v-router 启发式。
+  const recordedFields = job.metadata?.parameters?.recorded_fields
+  const recorded = Array.isArray(recordedFields) ? new Set(recordedFields.map(String)) : null
+  const unknown = recorded
+    ? PARAM_SCHEMA
+      .filter(spec => !spec.hidden && spec.key !== 'size' && !recorded.has(String(spec.key)))
+      .map(spec => String(spec.key))
+    : isVRouterJob(job)
+      ? PARAM_SCHEMA
+        .filter(spec => !spec.hidden && spec.key !== 'size' && !V_ROUTER_RECORDED.has(String(spec.key)))
+        .map(spec => String(spec.key))
+      : []
+
+  // P1：outputs_meta 落盘的真实 seed（随机 seed 解析或固定 seed 的 batch +i）。
+  const outputMetas = job.metadata?.outputs_meta
+  const outputMeta = outputMetas?.find(item => item.filename === targetFilename)
+    ?? (job.outputs.length <= 1 ? outputMetas?.[0] : undefined)
+  const resolvedSeed = outputMeta?.seed_resolved && typeof outputMeta.seed === 'number' && outputMeta.seed >= 0
+    ? outputMeta.seed
+    : null
+  if (resolvedSeed !== null) params.seed = resolvedSeed
 
   return {
     jobId: job.job_id,
-    filename: filename || job.outputs[0] || '',
+    filename: targetFilename,
     modelKey: job.model_key,
     modelVariant: job.model_variant || '',
     modelLabel: model?.name || job.model_key,
@@ -67,6 +86,7 @@ export function buildSnapshot(job: JobRecord, models: ModelInfo[], filename?: st
     notApplicable: notApplicableKeys(model),
     unknown,
     seedKind: job.seed >= 0 ? 'fixed' : (isVRouterJob(job) ? 'unknown' : 'random'),
+    resolvedSeed,
     source: isVRouterJob(job) ? 'v-router' : 'local',
   }
 }
@@ -76,7 +96,10 @@ export function targetOf(job: JobRecord, filename?: string): CompareTarget {
 }
 
 /** 从快照生成复用 patch：排除 init_*、计算位置与模型身份，其余按字段取生效值。 */
-export function reusePatch(snapshot: ParamSnapshot, options: { includeSize?: boolean } = {}): Partial<GeneratePayload> {
+export function reusePatch(
+  snapshot: ParamSnapshot,
+  options: { includeSize?: boolean; useRealSeed?: boolean } = {},
+): Partial<GeneratePayload> {
   const patch: Partial<GeneratePayload> = {}
   for (const spec of PARAM_SCHEMA) {
     if (spec.hidden || spec.reuseSafe === false) continue
@@ -90,6 +113,10 @@ export function reusePatch(snapshot: ParamSnapshot, options: { includeSize?: boo
     if (REUSE_EXCLUDED_KEYS.has(String(spec.key))) continue
     if (snapshot.unknown.includes(String(spec.key))) continue
     const key = spec.key as keyof GeneratePayload
+    if (key === 'seed' && options.useRealSeed === false && snapshot.seedKind === 'random') {
+      patch.seed = -1
+      continue
+    }
     const value = snapshot.params[key]
     if (value === undefined) continue
     patch[key] = value as never

@@ -41,6 +41,7 @@ function snap(overrides: Partial<ParamSnapshot['params']> = {}, extra: Partial<P
     notApplicable: [],
     unknown: [],
     seedKind: 'fixed',
+    resolvedSeed: null,
     source: 'local',
     ...extra,
   }
@@ -104,6 +105,14 @@ describe('diffParams：防误报硬规则', () => {
     const right = snap({ strength: 0 }, { notApplicable: ['strength'] })
     const { rows, summary } = diffParams(snap({ strength: 0.75 }), right)
     expect(rows.find(row => row.key === 'strength')?.status).toBe('not-applicable')
+    expect(summary.changed).toBe(0)
+  })
+
+  it('recorded_fields 缺 width/height：画布行标 missing，不当成差异', () => {
+    const right = snap({}, { unknown: ['height'] })
+    const { rows, summary } = diffParams(snap(), right)
+    const row = rows.find(item => item.key === 'size')
+    expect(row?.status).toBe('missing')
     expect(summary.changed).toBe(0)
   })
 
@@ -259,6 +268,42 @@ describe('buildSnapshot', () => {
     expect(snapshot.source).toBe('v-router')
     expect(snapshot.unknown).toContain('sampler_rng')
     expect(snapshot.unknown).not.toContain('steps')
+  })
+
+  it('recorded_fields 精确判定 unknown：不再依赖 v-router 启发式', () => {
+    const partial = {
+      ...job, model_key: 'v-router/flux',
+      metadata: { parameters: { recorded_fields: ['prompt', 'negative_prompt', 'model_key', 'model_variant', 'width', 'height', 'steps', 'cfg_scale', 'strength', 'sampler', 'seed', 'batch_count', 'video_frames', 'fps'] } },
+    } as unknown as JobRecord
+    const snapshot = buildSnapshot(partial, models)
+    expect(snapshot.unknown).toContain('scheduler')
+    expect(snapshot.unknown).not.toContain('steps')
+
+    const allKeys = PARAM_SCHEMA.filter(spec => spec.key !== 'size' && !spec.hidden).map(spec => String(spec.key))
+    const full = { ...job, metadata: { parameters: { recorded_fields: allKeys } } } as unknown as JobRecord
+    expect(buildSnapshot(full, models).unknown).toEqual([])
+  })
+
+  it('outputs_meta：随机 seed 解析到真实值后参与 diff 与复用', () => {
+    const resolved = {
+      ...job, seed: -1, outputs: ['output.png'],
+      metadata: { outputs_meta: [{ filename: 'output.png', seed: 12345, seed_resolved: true }] },
+    } as unknown as JobRecord
+    const snapshot = buildSnapshot(resolved, models)
+    expect(snapshot.seedKind).toBe('random')
+    expect(snapshot.resolvedSeed).toBe(12345)
+    expect(snapshot.params.seed).toBe(12345)
+    expect(reusePatch(snapshot).seed).toBe(12345)
+    expect(reusePatch(snapshot, { useRealSeed: false }).seed).toBe(-1)
+
+    const unresolved = {
+      ...job, seed: -1, outputs: ['output.png'],
+      metadata: { outputs_meta: [{ filename: 'output.png', seed: null, seed_resolved: false }] },
+    } as unknown as JobRecord
+    const other = buildSnapshot(unresolved, models)
+    expect(other.resolvedSeed).toBeNull()
+    expect(other.params.seed).toBe(-1)
+    expect(diffParams(snapshot, other).rows.find(row => row.key === 'seed')?.status).toBe('unset-value')
   })
 
   it('复用链路：buildSnapshot → reusePatch → applyRuntimeDefaults → 回贴 patch 保留来源参数', () => {

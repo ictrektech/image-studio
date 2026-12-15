@@ -359,6 +359,15 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // 对比视图里「存为预设」后刷新模板列表（同一页面内不需要重挂载）。
+  useEffect(() => {
+    const reload = () => {
+      api.listTemplates().then(data => setTemplates(data.templates)).catch(() => undefined)
+    }
+    window.addEventListener('image-studio:templates-updated', reload)
+    return () => window.removeEventListener('image-studio:templates-updated', reload)
+  }, [])
+
   // 首次使用的默认模板要等模型列表就绪、且当前 payload 的模型已被守卫 effect 校正后再套用
   // （挂载首帧 models 为空，闭包里的 imageModels 还是空）。
   useEffect(() => {

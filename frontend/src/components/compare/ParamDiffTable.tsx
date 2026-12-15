@@ -74,7 +74,7 @@ export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; 
   }, [rows, onlyDiff, showNotApplicable])
 
   return (
-    <div className="flex min-h-0 flex-col gap-2">
+    <div className="flex flex-col gap-2 lg:min-h-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <p className="text-xs text-muted-foreground" aria-live="polite">
           {t.compareSummary
@@ -97,7 +97,7 @@ export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; 
       )}
 
       {/* 窄屏：表格保留最小可读列宽，靠容器横向滚动，不把中文压成一字一行 */}
-      <div className="min-h-0 overflow-x-auto overflow-y-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-lg border lg:min-h-0 lg:overflow-y-auto">
         <table className="w-full min-w-[420px] caption-bottom text-xs">
           <caption className="sr-only">{t.compareTitle}</caption>
           <thead className="sticky top-0 z-10 bg-secondary text-[11px] text-muted-foreground">

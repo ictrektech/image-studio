@@ -35,10 +35,20 @@ function formatTime(iso: string): string {
   }
 }
 
+function seedLabel(snapshot: ParamSnapshot, t: Dict): string {
+  if (snapshot.resolvedSeed !== null) {
+    return snapshot.seedKind === 'random'
+      ? t.compareSeedResolved.replace('{n}', String(snapshot.resolvedSeed))
+      : String(snapshot.resolvedSeed)
+  }
+  if (snapshot.seedKind === 'fixed') return String(snapshot.params.seed)
+  return t.compareMissing
+}
+
 /** 加载中骨架：2 张卡片 + 参数表的轮廓，避免先闪「请选择两张图片」再变内容。 */
 function CompareSkeleton({ label }: { label: string }) {
   return (
-    <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-y-auto" aria-busy="true">
+    <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)]" aria-busy="true">
       <div className="flex min-w-0 flex-col gap-2">
         <div className="min-h-[240px] animate-pulse rounded-lg border bg-secondary/60" />
         <div className="grid gap-2 sm:grid-cols-2">
@@ -110,7 +120,10 @@ export default function CompareView({
   const crossSource = Boolean(left.snapshot && right.snapshot && left.snapshot.source !== right.snapshot.source)
 
   const handleReuse = (patch: Partial<GeneratePayload>, snapshot: ParamSnapshot) => {
-    if (snapshot.seedKind === 'random') toast.info(t.compareSeedRandomReuse)
+    // 随机 seed 未被解析（或用户关了「使用真实 seed」）时提醒会重新随机
+    if (snapshot.seedKind === 'random' && (patch.seed === undefined || Number(patch.seed) < 0)) {
+      toast.info(t.compareSeedRandomReuse)
+    }
     // 交给 GeneratePage 的 applyRuntimeDefaults 链路：pendingReuse + nonce
     requestReuse(patch, snapshot.modelKey, snapshot.modelVariant, snapshot.jobId)
     // 从 JobsPage 等其它 tab 发起复用时，确保生成页挂载来消费 pendingReuse 并出 toast。
@@ -150,7 +163,7 @@ export default function CompareView({
             )}
           </p>
           <p className="text-muted-foreground">
-            {side.snapshot.size.width}×{side.snapshot.size.height} · seed {side.snapshot.seedKind === 'fixed' ? side.snapshot.params.seed : t.compareMissing}
+            {side.snapshot.size.width}×{side.snapshot.size.height} · seed {seedLabel(side.snapshot, t)}
           </p>
           <p className="text-muted-foreground">{formatTime(side.snapshot.createdAt)}</p>
           <code className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">{side.snapshot.jobId}</code>
@@ -230,7 +243,7 @@ export default function CompareView({
             <Button size="sm" variant="outline" className="mt-1" onClick={() => { setSides(null); setAttempt(value => value + 1) }}>{t.retry}</Button>
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)] lg:overflow-y-auto">
+          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.85fr)]">
             <div className="flex min-w-0 flex-col gap-2">
               {stage ?? (
                 <div className="grid min-h-[240px] place-items-center rounded-lg border border-dashed px-3 text-center text-xs text-muted-foreground">
@@ -246,7 +259,7 @@ export default function CompareView({
                 {right.snapshot && <ReuseParamsMenu snapshot={right.snapshot} t={t} onReuse={patch => handleReuse(patch, right.snapshot!)} />}
               </div>
             </div>
-            <div className="flex min-h-0 min-w-0 flex-col">
+            <div className="flex min-w-0 flex-col lg:min-h-0">
               {both
                 ? <ParamDiffTable rows={both.rows} summary={both.summary} t={t} />
                 : (

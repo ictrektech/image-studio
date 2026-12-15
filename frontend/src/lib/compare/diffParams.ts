@@ -15,16 +15,23 @@ function has(list: string[] | undefined, key: string): boolean {
 
 function sizeRow(left: ParamSnapshot, right: ParamSnapshot, spec: ParamSpec): DiffRow {
   const fmt = (snap: ParamSnapshot) => `${snap.size.width}×${snap.size.height}`
-  const leftText = fmt(left)
-  const rightText = fmt(right)
-  return {
+  const leftMissing = has(left.unknown, 'width') || has(left.unknown, 'height')
+  const rightMissing = has(right.unknown, 'width') || has(right.unknown, 'height')
+  const leftText = leftMissing ? '' : fmt(left)
+  const rightText = rightMissing ? '' : fmt(right)
+  const base: DiffRow = {
     key: 'size',
     group: spec.group,
     labelKey: spec.labelKey,
     left: leftText,
     right: rightText,
-    status: leftText === rightText ? 'same' : 'changed',
+    status: leftMissing || rightMissing ? 'missing' : (leftText === rightText ? 'same' : 'changed'),
   }
+  if (base.status === 'missing') {
+    base.detailKey = 'compareSideMissing'
+    base.detailSide = leftMissing ? 'left' : 'right'
+  }
+  return base
 }
 
 function resolveStatus(spec: ParamSpec, left: ParamSnapshot, right: ParamSnapshot): DiffStatus | null {

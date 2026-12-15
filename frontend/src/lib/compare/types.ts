@@ -74,6 +74,8 @@ export interface ParamSnapshot {
   /** 未记录的参数键（v-router 任务 / 老 JSON），显示「—」且不算差异。 */
   unknown: string[]
   seedKind: SeedKind
+  /** outputs_meta 解析出的真实 seed（P1）；无记录或未解析时为 null。 */
+  resolvedSeed: number | null
   source: 'local' | 'v-router'
 }
 

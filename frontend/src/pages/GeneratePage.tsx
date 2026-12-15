@@ -25,7 +25,7 @@ import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
-import { applyRuntimeDefaults, repairLegacyL4TDefaults, resolveTemplateApply, switchModelDefaults } from '../generationDefaults'
+import { applyRuntimeDefaults, isPristineDefaultTemplate, repairLegacyL4TDefaults, resolveTemplateApply, switchModelDefaults } from '../generationDefaults'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
 import { resolveReuse } from '../lib/compare/reuseApply'
@@ -180,7 +180,7 @@ export const initialPayload: GeneratePayload = {
   params_backend: '',
 }
 
-const SELECTED_MODEL_STORAGE_KEY = 'image-studio.generate.selected-model'
+export const SELECTED_MODEL_STORAGE_KEY = 'image-studio.generate.selected-model'
 const MODEL_PAYLOAD_STORAGE_PREFIX = 'image-studio.generate.payload.'
 
 const modelEntryKey = (key: string, variantId = '') => `${key}::${variantId || ''}`
@@ -223,6 +223,11 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const appliedReuseNonce = useRef<number | null>(null)
   const appliedDefaultTpl = useRef(false)
   const [pendingDefaultTpl, setPendingDefaultTpl] = useState<TemplateInfo | null>(null)
+  // 挂载早期（持久化 effect 写入 key 之前）冻结首次使用判定，异步模板回调只读 ref。
+  const pristineRef = useRef(isPristineDefaultTemplate(
+    typeof window === 'undefined' ? null : window.localStorage,
+    SELECTED_MODEL_STORAGE_KEY,
+  ))
   const [pickerOpen, setPickerOpen] = useState(false)
   const [qsOpen, setQsOpen] = useState(true)
   const [negOpen, setNegOpen] = useState(false)
@@ -347,10 +352,9 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     api.listTemplates().then(data => {
       setTemplates(data.templates)
       setDefaultTplId(data.default_template || '')
-      // 首次使用（无本地选择记录）时应用平台默认模板
-      const pristine = !localStorage.getItem(SELECTED_MODEL_STORAGE_KEY)
+      // 首次使用（无本地选择记录）时应用平台默认模板；判定已在挂载早期冻结。
       const tpl = data.default_template ? data.templates.find(item => item.id === data.default_template) : null
-      if (pristine && tpl) setPendingDefaultTpl(tpl)
+      if (pristineRef.current && tpl) setPendingDefaultTpl(tpl)
     }).catch(() => { /* 模板加载失败不阻塞主流程 */ })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

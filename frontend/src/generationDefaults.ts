@@ -129,3 +129,15 @@ export function repairLegacyL4TDefaults(current: GeneratePayload, defaults: Part
   return { ...current, weight_type: defaults.weight_type, max_vram: defaults.max_vram,
     vae_tile_size: defaults.vae_tile_size ?? '', clip_on_cpu: defaults.clip_on_cpu }
 }
+
+/**
+ * 首次使用判定：必须在挂载早期（payload 持久化 effect 写入 SELECTED_MODEL_STORAGE_KEY 之前）
+ * 读取一次并保存布尔结果。异步回调里直接再读 localStorage 会被持久化 effect 污染。
+ */
+export function isPristineDefaultTemplate(
+  storage: Pick<Storage, 'getItem'> | null | undefined,
+  selectedModelKey: string,
+): boolean {
+  if (!storage) return false
+  return !storage.getItem(selectedModelKey)
+}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { GeneratePayload, JobRecord, ModelInfo } from '../../api/client'
-import { applyRuntimeDefaults, resolveTemplateApply, switchModelDefaults } from '../../generationDefaults'
+import { applyRuntimeDefaults, isPristineDefaultTemplate, resolveTemplateApply, switchModelDefaults } from '../../generationDefaults'
 import { resolveReuse } from './reuseApply'
-import { initialPayload } from '../../pages/GeneratePage'
+import { initialPayload, SELECTED_MODEL_STORAGE_KEY } from '../../pages/GeneratePage'
 import { buildSnapshot, filterByCapabilities, reusePatch } from './buildSnapshot'
 import { diffParams } from './diffParams'
 import { normalizeValue } from './normalize'
@@ -393,6 +393,24 @@ describe('模型切换重置与复用守卫', () => {
     expect(resolved.status).toBe('applied')
     if (resolved.status !== 'applied') return
     expect(resolved.payload).toMatchObject({ model_key: 'l4t', steps: 12, weight_type: 'q4_0', max_vram: 2 })
+  })
+
+  it('首次使用判定：localStorage 为空时 pristine=true，之后写入 selected key 不改变已冻结结果', () => {
+    const data = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value) },
+    }
+    const pristine = isPristineDefaultTemplate(storage, SELECTED_MODEL_STORAGE_KEY)
+    storage.setItem(SELECTED_MODEL_STORAGE_KEY, 'sd-turbo::')
+    expect(pristine).toBe(true)
+    expect(isPristineDefaultTemplate(storage, SELECTED_MODEL_STORAGE_KEY)).toBe(false)
+  })
+
+  it('首次使用判定：localStorage 已有 selected key 时 pristine=false', () => {
+    const data = new Map<string, string>([[SELECTED_MODEL_STORAGE_KEY, 'sd15::']])
+    const storage = { getItem: (key: string) => data.get(key) ?? null }
+    expect(isPristineDefaultTemplate(storage, SELECTED_MODEL_STORAGE_KEY)).toBe(false)
   })
 
   it('来源模型存在：按目标能力过滤并回贴来源 patch', () => {

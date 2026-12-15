@@ -18,6 +18,8 @@ import {
 
 export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   const [jobs, setJobs] = useState<JobRecord[]>([])
+  // 对比选择模式：从标题行「对比」进入后，缩略图上才显示勾选框；进入前列表保持干净。
+  const [selecting, setSelecting] = useState(false)
   const { pair } = useCompareState()
   const selectedCount = (pair.left ? 1 : 0) + (pair.right ? 1 : 0)
   const isPicked = (jobId: string, filename: string) =>
@@ -50,29 +52,43 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   return (
     <Panel className="p-3">
       {confirmElement}
-      <div className="mb-3 flex items-start justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <PanelTitle>{t.jobs}</PanelTitle>
           <p className="mt-0.5 text-xs text-muted-foreground">{t.jobsHelp}</p>
         </div>
-        <Button variant="outline" onClick={load}><RefreshCw size={15} />{t.refresh}</Button>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <Button
+            variant={selecting ? 'ghost' : 'outline'}
+            onClick={() => setSelecting(prev => !prev)}
+          >
+            {selecting ? <X size={15} /> : <GitCompareArrows size={15} />}
+            {selecting ? t.compareExit : t.compareEnter}
+          </Button>
+          {selecting && (
+            <Button
+              disabled={selectedCount < 2}
+              onClick={() => {
+                openCompare()
+                setSelecting(false)
+              }}
+            >
+              <GitCompareArrows size={15} />{t.compareStartSelected.replace('{n}', String(selectedCount))}
+            </Button>
+          )}
+          <Button variant="outline" onClick={load}><RefreshCw size={15} />{t.refresh}</Button>
+        </div>
       </div>
-      {selectedCount > 0 && (
+      {selecting && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-secondary px-2.5 py-2 text-xs">
           <GitCompareArrows size={14} />
           <span className="font-medium">{t.compareSelected.replace('{n}', String(selectedCount))}</span>
           {selectedCount < 2 && <span className="text-muted-foreground">{t.comparePickMore}</span>}
-          <Button
-            size="sm"
-            className="ml-auto h-7 px-2 text-xs"
-            disabled={selectedCount < 2}
-            onClick={openCompare}
-          >
-            <GitCompareArrows size={14} />{t.compareStart}
-          </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={clearComparePair}>
-            <X size={14} />{t.compareClear}
-          </Button>
+          {selectedCount > 0 && (
+            <Button variant="ghost" size="sm" className="ml-auto h-7 px-2 text-xs" onClick={clearComparePair}>
+              <X size={14} />{t.compareClear}
+            </Button>
+          )}
         </div>
       )}
       <div className="grid gap-2">
@@ -81,9 +97,11 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           const isVideo = output ? /\.(mp4|webm|mov)$/i.test(output) : false
           const pending = hasPendingUpload(job)
           const failed = hasFailedUpload(job)
+          const selectable = !!(output && !isVideo)
+          const picked = selectable && isPicked(job.job_id, output)
           return (
             <div
-              className="grid items-center gap-2.5 rounded-lg border p-2.5 text-xs max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content]"
+              className={`grid items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-colors max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content] ${picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
               key={job.job_id}
             >
               <div className="relative grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-[11px] text-muted-foreground">
@@ -94,14 +112,14 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
                 ) : (
                   <span>{job.status}</span>
                 )}
-                {output && !isVideo && (
+                {selecting && selectable && (
                   <label
                     className="absolute left-1 top-1 grid size-5 cursor-pointer place-items-center rounded bg-white/90 shadow-sm dark:bg-slate-900/80"
                     title={t.compareAdd}
                   >
                     <Checkbox
                       className="size-3.5"
-                      checked={isPicked(job.job_id, output)}
+                      checked={picked}
                       onCheckedChange={() => toggleCompareTarget({ jobId: job.job_id, filename: output })}
                       aria-label={`${t.compareAdd} ${job.job_id}`}
                     />

@@ -92,6 +92,87 @@ MEMORY_ERROR_MARKERS = (
 _PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
 _STEP_RE = re.compile(r"\b(?:step|steps|sampling|sample|denoise|denoising)\D{0,32}(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 _FRAME_RE = re.compile(r"\b(?:frame|frames|video)\D{0,32}(\d+)\s*/\s*(\d+)", re.IGNORECASE)
+_SEED_RE = re.compile(r"\bseed\b[^0-9-]{0,24}(-?\d+)", re.IGNORECASE)
+
+PARAMETER_SNAPSHOT_VERSION = 1
+_SNAPSHOT_EXCLUDED_FIELDS = {"scheduling", "compute_deployment_id"}
+_METADATA_PARAMETER_KEYS = ("init_job_id", "init_filename", "init_input_id")
+V_ROUTER_RECORDED_FIELDS = (
+    "init_job_id", "init_filename", "init_input_id",
+    "prompt", "negative_prompt", "model_key", "model_variant",
+    "width", "height", "steps", "cfg_scale", "strength", "sampler", "seed",
+    "batch_count", "video_frames", "fps",
+)
+
+
+def _parameter_field_names() -> list[str]:
+    return [name for name in GenerateRequest.model_fields if name not in _SNAPSHOT_EXCLUDED_FIELDS]
+
+
+def _parameter_value(job: JobRecord, key: str):
+    if key in _METADATA_PARAMETER_KEYS:
+        return job.metadata.get(key, "")
+    return getattr(job, key, None)
+
+
+def _parameter_snapshot(
+    job: JobRecord,
+    *,
+    submitted: dict,
+    source: str,
+    recorded_fields,
+    ignored,
+) -> dict:
+    recorded = set(recorded_fields)
+    return {
+        "schema_version": PARAMETER_SNAPSHOT_VERSION,
+        "submitted": submitted,
+        "effective": {key: _parameter_value(job, key) for key in _parameter_field_names()},
+        "ignored": sorted(set(ignored)),
+        "recorded_fields": [key for key in _parameter_field_names() if key in recorded],
+        "source": source,
+    }
+
+
+def _record_output_meta(job: JobRecord, filename: str, seed: int | None, seed_resolved: bool) -> None:
+    entries = job.metadata.setdefault("outputs_meta", [])
+    entry = {"filename": filename, "seed": seed, "seed_resolved": seed_resolved}
+    existing = next((item for item in entries if item.get("filename") == filename), None)
+    if existing is not None:
+        existing.update(entry)
+    else:
+        entries.append(entry)
+
+
+def _effective_seed(job: JobRecord, seed_offset: int, parsed: int | None) -> tuple[int | None, bool]:
+    if job.seed >= 0:
+        return job.seed + seed_offset, True
+    if parsed is not None and parsed >= 0:
+        return parsed, True
+    return None, False
+
+
+def _coerce_seed(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw.isdigit():
+            return int(raw)
+    return None
+
+
+def _sd_cli_seed_from_text(text: str) -> int | None:
+    match = _SEED_RE.search(text)
+    if not match:
+        return None
+    try:
+        value = int(match.group(1))
+    except ValueError:
+        return None
+    return value if value >= 0 else None
 
 
 async def create_job(user_key: str, request: GenerateRequest, access_token: str = "") -> JobRecord:
@@ -99,6 +180,7 @@ async def create_job(user_key: str, request: GenerateRequest, access_token: str 
         if request.compute_deployment_id:
             raise HTTPException(422, "COMPUTE_REQUIRES_IMAGE_STUDIO_MODEL")
         return await create_v_router_job(user_key, request, access_token)
+    submitted = request.model_dump(mode="json")
     compute = None
     if request.compute_deployment_id:
         from app.routers.compute import registered_compute_model
@@ -202,6 +284,13 @@ async def create_job(user_key: str, request: GenerateRequest, access_token: str 
         created_at=now,
         updated_at=now,
     )
+    job.metadata["parameters"] = _parameter_snapshot(
+        job,
+        submitted=submitted,
+        source="local",
+        recorded_fields=_parameter_field_names(),
+        ignored=[key for key, supported in parameters.items() if supported is False and key in GenerateRequest.model_fields],
+    )
     if compute:
         job.metadata["compute_deployment_id"] = request.compute_deployment_id
         job.metadata["compute_executor_id"] = compute["executor_id"]
@@ -226,6 +315,7 @@ async def create_v_router_job(user_key: str, request: GenerateRequest, access_to
         raise KeyError(request.model_key)
     endpoints = [str(e) for e in (model.get("v_router") or {}).get("endpoints") or []]
     video_mode = "videos/generations" in endpoints and "images/generations" not in endpoints and "images/edits" not in endpoints
+    submitted = request.model_dump(mode="json")
     now = datetime.now(timezone.utc)
     job = JobRecord(
         job_id=f"job_{now.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}",
@@ -255,6 +345,13 @@ async def create_v_router_job(user_key: str, request: GenerateRequest, access_to
         },
         created_at=now,
         updated_at=now,
+    )
+    job.metadata["parameters"] = _parameter_snapshot(
+        job,
+        submitted=submitted,
+        source="v-router",
+        recorded_fields=V_ROUTER_RECORDED_FIELDS,
+        ignored=[],
     )
     save_job(job)
     task_key = (job.user_key, job.job_id)
@@ -301,26 +398,29 @@ async def run_job(job: JobRecord) -> None:
             if not has_bin and not settings.mock_when_runtime_missing:
                 raise RuntimeError(f"sd.cpp binary not found: {settings.sd_cpp_bin}")
 
-            async def run_once(output: Path, seed_offset: int = 0, progress_base: float = 0.1, progress_span: float = 0.87) -> None:
+            async def run_once(output: Path, seed_offset: int = 0, progress_base: float = 0.1, progress_span: float = 0.87) -> int | None:
                 if has_bin:
-                    await run_sd_cpp(job, output, seed_offset=seed_offset, progress_base=progress_base, progress_span=progress_span)
-                else:
-                    await asyncio.to_thread(write_mock_svg_as_png_named, job, output)
+                    return await run_sd_cpp(job, output, seed_offset=seed_offset, progress_base=progress_base, progress_span=progress_span)
+                await asyncio.to_thread(write_mock_svg_as_png_named, job, output)
+                return None
 
             if video_mode:
                 # 视频任务固定单输出；batch/strength 等不适用的参数已在装配时忽略
                 output = output_dir / "output.webm"
+                resolved_seed: int | None = None
                 try:
-                    await run_once(output)
+                    resolved_seed = await run_once(output)
                 except RuntimeError as exc:
                     if not job.vae_cpu_fallback or not _is_memory_error(str(exc)):
                         raise
                     job.error = "CUDA/VAE 显存不足，正在切换到 CPU VAE 低显存重试"
                     job.progress = 0.12
                     save_job(job)
-                    await run_sd_cpp(job, output, low_memory_retry=True, progress_base=0.12, progress_span=0.85)
+                    resolved_seed = await run_sd_cpp(job, output, low_memory_retry=True, progress_base=0.12, progress_span=0.85)
                 await asyncio.to_thread(_ensure_browser_playable_video, output)
                 job.outputs = [output.name]
+                seed, seed_resolved = _effective_seed(job, 0, resolved_seed)
+                _record_output_meta(job, output.name, seed, seed_resolved)
             else:
                 names = (
                     ["output.png"]
@@ -332,7 +432,9 @@ async def run_job(job: JobRecord) -> None:
                         return
                     progress_base = 0.1 + 0.9 * i / len(names)
                     progress_span = 0.9 / len(names)
-                    await run_once(output_dir / name, i, progress_base=progress_base, progress_span=progress_span * 0.95)
+                    resolved_seed = await run_once(output_dir / name, i, progress_base=progress_base, progress_span=progress_span * 0.95)
+                    seed, seed_resolved = _effective_seed(job, i, resolved_seed)
+                    _record_output_meta(job, name, seed, seed_resolved)
                     job.outputs = [*job.outputs, name]
                     job.progress = 0.1 + 0.9 * (i + 1) / len(names)
                     save_job(job)
@@ -454,6 +556,9 @@ async def _save_v_router_outputs(job: JobRecord, response: dict, output_dir: Pat
         name = await _save_v_router_item(job, item, output_dir, idx, access_token)
         if name:
             outputs.append(name)
+            raw_seed = _coerce_seed(item.get("seed")) if isinstance(item, dict) else None
+            seed = raw_seed if raw_seed is not None else (job.seed if job.seed >= 0 else None)
+            _record_output_meta(job, name, seed, seed is not None)
             job.outputs = outputs
             job.progress = min(0.95, 0.1 + 0.8 * len(outputs) / max(len(items), 1))
             save_job(job)
@@ -577,7 +682,7 @@ async def run_sd_cpp(
     low_memory_retry: bool = False,
     progress_base: float = 0.1,
     progress_span: float = 0.87,
-) -> None:
+) -> int | None:
     args = build_sd_args(job, output, seed_offset=seed_offset, low_memory_retry=low_memory_retry)
     worker_job = "_worker_role_paths" in job.metadata
     if worker_job:
@@ -597,8 +702,9 @@ async def run_sd_cpp(
     )
     _job_processes[task_key] = process
     output_tail: deque[str] = deque(maxlen=80)
-    stdout_task = asyncio.create_task(_consume_sd_cli_stream(process.stdout, job, output_tail, progress_base, progress_span))
-    stderr_task = asyncio.create_task(_consume_sd_cli_stream(process.stderr, job, output_tail, progress_base, progress_span))
+    seed_hits: list[int] = []
+    stdout_task = asyncio.create_task(_consume_sd_cli_stream(process.stdout, job, output_tail, progress_base, progress_span, seed_hits))
+    stderr_task = asyncio.create_task(_consume_sd_cli_stream(process.stderr, job, output_tail, progress_base, progress_span, seed_hits))
     heartbeat_task = asyncio.create_task(_estimate_sd_cli_progress(job, progress_base, progress_span, timeout))
     try:
         await asyncio.wait_for(process.wait(), timeout=timeout)
@@ -629,6 +735,7 @@ async def run_sd_cpp(
             raise RuntimeError(f"Worker sd-cli exited with code {process.returncode}")
         logger.error("sd-cli 失败 (job=%s code=%s): %s", job.job_id, process.returncode, shlex.join(args))
         raise RuntimeError(f"sd-cli 退出码 {process.returncode}: {detail or '无错误输出'}")
+    return seed_hits[-1] if seed_hits else None
 
 
 async def _consume_sd_cli_stream(
@@ -637,6 +744,7 @@ async def _consume_sd_cli_stream(
     output_tail: deque[str],
     progress_base: float,
     progress_span: float,
+    seed_hits: list[int] | None = None,
 ) -> None:
     if stream is None:
         return
@@ -646,9 +754,9 @@ async def _consume_sd_cli_stream(
         if not chunk:
             break
         text = chunk.decode(errors="replace")
-        pending = _consume_sd_cli_text(job, output_tail, pending + text, progress_base, progress_span)
+        pending = _consume_sd_cli_text(job, output_tail, pending + text, progress_base, progress_span, seed_hits)
     if pending.strip():
-        _consume_sd_cli_text(job, output_tail, pending + "\n", progress_base, progress_span)
+        _consume_sd_cli_text(job, output_tail, pending + "\n", progress_base, progress_span, seed_hits)
 
 
 def _consume_sd_cli_text(
@@ -657,6 +765,7 @@ def _consume_sd_cli_text(
     text: str,
     progress_base: float,
     progress_span: float,
+    seed_hits: list[int] | None = None,
 ) -> str:
     normalized = text.replace("\r", "\n")
     parts = normalized.split("\n")
@@ -672,6 +781,10 @@ def _consume_sd_cli_text(
         progress = _sd_cli_progress_from_text(line)
         if progress is not None:
             _apply_sd_cli_progress(job, progress, progress_base, progress_span)
+        if seed_hits is not None:
+            parsed_seed = _sd_cli_seed_from_text(line)
+            if parsed_seed is not None:
+                seed_hits.append(parsed_seed)
     return pending
 
 

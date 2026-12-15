@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 from app.config import settings
+from app.models import GenerateRequest
 
 # 这些平台首次打开时应用预设默认模板（amd/thor 待实测后调整）。
 _DEFAULT_TEMPLATE_PROFILES = ("nx", "amd", "thor")
@@ -40,10 +41,19 @@ DEFAULT_TEMPLATES: list[dict[str, Any]] = [
     },
 ]
 
-# 模板可携带的参数子集（GeneratePayload 的白名单）
-TEMPLATE_FIELDS = (
+TEMPLATE_SCHEMA_VERSION = 2
+# v1 模板白名单（仅 10 个字段）；读旧文件时按它过滤，避免老数据夹带未知字段。
+V1_TEMPLATE_FIELDS = (
     "model_key", "model_variant", "width", "height", "steps", "cfg_scale",
     "sampler", "vae_tiling", "vae_tile_size", "negative_prompt",
+)
+# 模板可携带的参数：扩为 GeneratePayload 全量生成参数（排除调度与来源图）。
+_TEMPLATE_EXCLUDED_FIELDS = {
+    "scheduling", "compute_deployment_id",
+    "init_job_id", "init_filename", "init_input_id",
+}
+TEMPLATE_FIELDS = tuple(
+    name for name in GenerateRequest.model_fields if name not in _TEMPLATE_EXCLUDED_FIELDS
 )
 
 
@@ -51,21 +61,44 @@ def _user_templates_path():
     return settings.data_dir / "templates.json"
 
 
+def _filter_payload(payload: Any, allowed: tuple[str, ...]) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+    return {key: payload[key] for key in allowed if key in payload}
+
+
 def _load_user_templates() -> list[dict[str, Any]]:
     try:
         data = json.loads(_user_templates_path().read_text(encoding="utf-8"))
-        return data.get("templates", []) if isinstance(data, dict) else []
     except FileNotFoundError:
         return [dict(t) for t in DEFAULT_TEMPLATES]
     except (json.JSONDecodeError, OSError):
         return []
+    if not isinstance(data, dict):
+        return []
+    raw = data.get("templates", [])
+    if not isinstance(raw, list):
+        return []
+    version = data.get("schema_version", 1)
+    allowed = TEMPLATE_FIELDS if isinstance(version, int) and version >= TEMPLATE_SCHEMA_VERSION else V1_TEMPLATE_FIELDS
+    templates: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        entry["payload"] = _filter_payload(item.get("payload"), allowed)
+        templates.append(entry)
+    return templates
 
 
 def _save_user_templates(templates: list[dict[str, Any]]) -> None:
     path = _user_templates_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"templates": templates}, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(
+        json.dumps({"schema_version": TEMPLATE_SCHEMA_VERSION, "templates": templates}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     tmp.replace(path)
 
 
@@ -81,7 +114,8 @@ def save_template(name: str, payload: dict[str, Any]) -> dict[str, Any]:
         "id": uuid.uuid4().hex[:12],
         "name": name,
         "description": "",
-        "payload": {k: payload[k] for k in TEMPLATE_FIELDS if k in payload},
+        "schema_version": TEMPLATE_SCHEMA_VERSION,
+        "payload": _filter_payload(payload, TEMPLATE_FIELDS),
     }
     templates = [t for t in _load_user_templates() if t.get("name") != name]
     templates.insert(0, entry)

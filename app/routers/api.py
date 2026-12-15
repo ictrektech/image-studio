@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from fastapi import APIRouter, File, HTTPException, Path, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -187,9 +188,24 @@ async def scheduler_key_output(
     return FileResponse(path, headers={"Cache-Control": "private, no-store"})
 
 
+JOB_SUMMARY_FIELDS = (
+    "job_id", "status", "model_key", "model_variant",
+    "width", "height", "steps", "prompt", "outputs",
+    "error", "progress", "created_at", "updated_at", "immich_uploads",
+)
+
+
+def job_summary(job) -> dict:
+    """Jobs 列表轻量字段：不含 58 个生成参数与 metadata.parameters 快照。"""
+    return job.model_dump(mode="json", include=set(JOB_SUMMARY_FIELDS))
+
+
 @router.get("/jobs")
-async def jobs(request: Request):
-    return list_jobs(await current_user_key(request))
+async def jobs(request: Request, fields: Literal["full", "summary"] = "full"):
+    rows = list_jobs(await current_user_key(request))
+    if fields == "summary":
+        return [job_summary(job) for job in rows]
+    return rows
 
 
 @router.post("/jobs/{job_id}/immich-upload", status_code=202)

@@ -1,6 +1,6 @@
 # 生成图片「对比」能力设计（P0 / P1）
 
-> 状态：**P0 已实现**（唯一验收缺口：舞台只支持 `contain`，未做 `contain/cover` 切换）；**P1 未开始**
+> 状态：**P0 已实现**（唯一验收缺口：舞台只支持 `contain`，未做 `contain/cover` 切换）；**P1 已实现**
 > 范围：`frontend/`（React 19 + Vite + Tailwind v4 + radix-ui）、`app/`（FastAPI，P1 才改）
 
 ---
@@ -115,7 +115,7 @@ CompareView → requestReuse(patch, modelKey, variant, sourceJobId)
 
 ---
 
-## 4. P1 — 参数口径补齐（未开始，前后端）
+## 4. P1 — 参数口径补齐（前后端，已实现）
 
 | # | 目标 | 要点 |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ CompareView → requestReuse(patch, modelKey, variant, sourceJobId)
 | 3 | 模板白名单放开 | `TEMPLATE_FIELDS` 扩为全参数 + `schema_version`；旧模板缺字段视为未设置、不覆盖当前值 |
 | 4 | 轻量任务列表 | `GET /api/v1/jobs?fields=summary`（默认 `full`），JobsPage 列表不再拉全量 |
 | 5 | 精确 missing | diff 用 `recorded_fields` 判定 missing，v-router 任务不再产生假差异 |
-| 6 | 字段级复用 + 存预设 | 参数行内 `← / →` 单字段复用；「存为预设」复用现有模板弹窗 |
+| 6 | 存预设 | 「存为预设」复用现有模板弹窗（按用户反馈去掉行内单字段复用，只保留每侧整体「用这组参数」） |
 | 7 | 复用真实 seed | 对比视图提供「使用真实 seed」开关（默认开，依赖第 2 项） |
 
 **P1 验收**：随机 seed 任务显示「未记录 / 已解析 12345」；v-router vs 本地只显示真实差异；自定义模板能完整还原 58 字段中的可复用项。

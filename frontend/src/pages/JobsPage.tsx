@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Panel, PanelTitle } from '@/components/app/panel'
 import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
-import { api, JobRecord } from '../api/client'
+import { api, JobSummary } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
 import { toast } from 'sonner'
 import { messages } from '../i18n'
@@ -17,7 +17,7 @@ import {
 } from '../lib/compare/compareStore'
 
 export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
-  const [jobs, setJobs] = useState<JobRecord[]>([])
+  const [jobs, setJobs] = useState<JobSummary[]>([])
   // 对比选择模式：从标题行「对比」进入后，缩略图上才显示勾选框；进入前列表保持干净。
   const [selecting, setSelecting] = useState(false)
   const { pair } = useCompareState()
@@ -26,7 +26,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
     (pair.left?.jobId === jobId && pair.left?.filename === filename)
     || (pair.right?.jobId === jobId && pair.right?.filename === filename)
 
-  const load = async () => setJobs(await api.listJobs())
+  const load = async () => setJobs(await api.listJobsSummary())
   const { confirm, confirmElement } = useConfirm(t)
   const { upload, retry, busy } = useImmichUploads(t, load, confirm)
 

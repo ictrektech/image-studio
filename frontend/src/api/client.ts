@@ -167,6 +167,30 @@ export interface GeneratePayload {
   params_backend: string
 }
 
+export interface JobParameterSnapshot {
+  schema_version?: number
+  submitted?: Record<string, unknown>
+  effective?: Record<string, unknown>
+  ignored?: string[]
+  recorded_fields?: string[]
+  source?: 'local' | 'v-router' | string
+}
+
+export interface JobOutputMeta {
+  filename: string
+  seed?: number | null
+  seed_resolved?: boolean
+}
+
+export interface JobMetadata {
+  init_job_id?: string
+  init_filename?: string
+  init_input_id?: string
+  parameters?: JobParameterSnapshot
+  outputs_meta?: JobOutputMeta[]
+  [key: string]: unknown
+}
+
 export interface JobRecord extends GeneratePayload {
   job_id: string
   user_key: string
@@ -177,9 +201,16 @@ export interface JobRecord extends GeneratePayload {
   error: string
   created_at: string
   updated_at: string
-  metadata?: { init_job_id?: string; init_filename?: string; init_input_id?: string }
+  metadata?: JobMetadata
   immich_uploads?: Record<string, ImmichUploadRecord>
 }
+
+/** GET /api/v1/jobs?fields=summary 的轻量记录（JobsPage 列表用）。 */
+export type JobSummary = Pick<
+  JobRecord,
+  'job_id' | 'status' | 'model_key' | 'model_variant' | 'width' | 'height' | 'steps'
+  | 'prompt' | 'outputs' | 'error' | 'progress' | 'created_at' | 'updated_at' | 'immich_uploads'
+>
 
 export interface InputItem {
   input_id: string
@@ -198,6 +229,7 @@ export interface TemplateInfo {
   id: string
   name: string
   description: string
+  schema_version?: number
   payload: Partial<GeneratePayload>
 }
 
@@ -338,6 +370,7 @@ export const api = {
   syncModel: (key: string) => request(`/api/v1/models/${key}/sync`, { method: 'POST' }),
   generate: (payload: GeneratePayload) => request<JobRecord>('/api/v1/generate', { method: 'POST', body: JSON.stringify(payload) }),
   listJobs: () => request<JobRecord[]>('/api/v1/jobs'),
+  listJobsSummary: () => request<JobSummary[]>('/api/v1/jobs?fields=summary'),
   getJob: (jobId: string) => request<JobRecord>(`/api/v1/jobs/${jobId}`),
   deleteJob: (jobId: string) => request<{ deleted: boolean; job_id: string }>(`/api/v1/jobs/${jobId}`, { method: 'DELETE' }),
   photoCraftHandoff: (jobId: string, filename: string) => request<{ url: string; expires_at: number }>(`/api/v1/jobs/${jobId}/photocraft`, { method: 'POST', body: JSON.stringify({ filename }) }),

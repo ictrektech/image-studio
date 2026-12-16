@@ -18,7 +18,16 @@ from app.services import remote_execution, scheduler, weight_sync
 from app.services.storage import job_dir, load_job, save_job
 
 
-class RemoteExecutionTests(unittest.IsolatedAsyncioTestCase):
+class _EnterContextCompat:
+    """Python 3.10 兼容：unittest.TestCase.enterContext 是 3.11 新增 API。"""
+
+    def enterContext(self, context_manager):
+        value = context_manager.__enter__()
+        self.addCleanup(context_manager.__exit__, None, None, None)
+        return value
+
+
+class RemoteExecutionTests(_EnterContextCompat, unittest.IsolatedAsyncioTestCase):
     async def test_backend_lifecycle_is_scoped_and_uses_scheduler(self):
         deployment = "a" * 32
         route = f"/api/v1/compute/deployments/{deployment}"

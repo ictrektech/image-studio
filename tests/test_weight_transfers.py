@@ -22,7 +22,16 @@ from app.services.weight_transfers import MAX_CHUNK_BYTES, WeightTransfers
 from app.worker import WORKER_MODE, deployed_worker
 
 
-class WeightTransferTests(unittest.TestCase):
+class _EnterContextCompat:
+    """Python 3.10 兼容：unittest.TestCase.enterContext 是 3.11 新增 API。"""
+
+    def enterContext(self, context_manager):
+        value = context_manager.__enter__()
+        self.addCleanup(context_manager.__exit__, None, None, None)
+        return value
+
+
+class WeightTransferTests(_EnterContextCompat, unittest.TestCase):
     headers = {"Authorization": "Bearer fixture-worker-channel"}
     chunk_type = {"Content-Type": "application/octet-stream"}
     route = "/scheduler/transfers"

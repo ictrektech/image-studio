@@ -178,6 +178,23 @@ async def submit(job: JobRecord, operator_authorization: str = "") -> None:
             save_job(current)
 
 
+def _submission_rejected(job: JobRecord, exc: HTTPException) -> bool:
+    # A stale receipt can outlive the worker's advertised model. This is
+    # an explicit refusal, unlike a timeout with an unknown outcome.
+    if (job.metadata.get("compute_executor_id") and exc.status_code == 409
+            and exc.detail == "V-Scheduler: BACKEND_STATE_CONFLICT"):
+        job.error = "COMPUTE_MODEL_NOT_REGISTERED: Refresh the worker and its model registration before resubmitting. 请刷新分节点并重新注册模型后再提交。"
+    elif exc.status_code == 422:
+        job.error = str(exc.detail)
+    else:
+        return False
+    job.status = "failed"
+    job.metadata["scheduler_state"] = "failed"
+    job.metadata["scheduler_submission_rejected"] = True
+    save_job(job)
+    return True
+
+
 async def prepare(job: JobRecord, operator_authorization: str = "") -> None:
     if settings.scheduler_required and not (job.metadata.get("compute_executor_id") or settings.scheduler_models.get(model_id(job))):
         raise HTTPException(503, "V-Scheduler model binding required")
@@ -188,11 +205,9 @@ async def prepare(job: JobRecord, operator_authorization: str = "") -> None:
     try:
         await submit(job, operator_authorization=operator_authorization)
     except (httpx.HTTPError, HTTPException) as exc:
-        if isinstance(exc, HTTPException) and exc.status_code == 422:
-            job.status = "failed"
-            job.error = str(exc.detail)
-            job.metadata["scheduler_submission_rejected"] = True
-            save_job(job)
+        if isinstance(exc, HTTPException) and _submission_rejected(job, exc):
+            if exc.status_code == 409:
+                raise HTTPException(409, "COMPUTE_MODEL_NOT_REGISTERED") from exc
             raise
         if job.metadata.get("scheduling", {}).get("force_admission"):
             job.metadata["scheduler_authorization_required"] = True
@@ -235,11 +250,8 @@ async def _outbox() -> None:
                         # 已受理的幂等回执不需要保存或重放管理员凭证。
                         await submit(job)
                     except HTTPException as exc:
-                        if exc.status_code == 422:
-                            job.status = "failed"
-                            job.error = str(exc.detail)
-                            job.metadata["scheduler_submission_rejected"] = True
-                            save_job(job)
+                        if _submission_rejected(job, exc):
+                            continue
                         elif exc.status_code == 403 and job.metadata.get("scheduling", {}).get("force_admission"):
                             job.status = "failed"
                             job.error = "强制调度需要管理员重新授权，请重新提交任务"

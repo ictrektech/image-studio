@@ -157,6 +157,22 @@ class AdapterCancellationTests(unittest.IsolatedAsyncioTestCase):
                             prompt="a cup", model_key="sd-turbo", width=768))
                     self.assertIn("width", error.exception.detail)
 
+    async def test_stale_worker_registration_is_not_replayed(self):
+        from app.services import scheduler
+        job = SimpleNamespace(user_key="u", job_id="synthetic", status="queued", error="", metadata={"compute_executor_id":"worker"})
+        conflict = HTTPException(409, "V-Scheduler: BACKEND_STATE_CONFLICT")
+        with patch.object(scheduler, "validate_limits"), patch.object(scheduler, "save_job"), patch.object(scheduler, "submit", new=AsyncMock(side_effect=conflict)) as submit:
+            self.assertFalse(scheduler._submission_rejected(job, HTTPException(503, "offline")))
+            self.assertFalse(scheduler._submission_rejected(job, HTTPException(409, "other")))
+            with self.assertRaises(HTTPException) as error:
+                await scheduler.prepare(job)
+            self.assertEqual((error.exception.status_code, error.exception.detail), (409, "COMPUTE_MODEL_NOT_REGISTERED"))
+            self.assertEqual(job.status, "failed")
+            self.assertTrue(job.metadata["scheduler_submission_rejected"])
+            with patch.object(scheduler, "load_job", return_value=job):
+                self.assertTrue(await scheduler.request_cancel(job.user_key, job.job_id))
+            self.assertEqual(submit.await_count, 1)
+
     async def test_rejected_submission_is_visible_and_never_replayed_by_delete(self):
         from app.services import scheduler
         job = SimpleNamespace(user_key="synthetic", job_id="synthetic", status="queued", error="", metadata={"scheduling":{"preemptible":True}})

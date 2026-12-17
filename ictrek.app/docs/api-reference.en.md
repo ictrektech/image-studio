@@ -1660,3 +1660,5 @@ Immich connectivity state without credentials.
 | `detail` | string | Optional |  |
 | `task` | object | Optional | Original weight-management task submission; poll the returned task through V-Scheduler. |
 | `task.task_id` | string | Optional |  |
+
+When the scheduler rejects a stale worker or model registration, POST /api/v1/generate with compute_deployment_id returns HTTP 409 (COMPUTE_MODEL_NOT_REGISTERED). The job fails and stops retrying. Check worker readiness and weights in compute management, register the model again and resubmit. Network timeouts still retry with the original job ID.

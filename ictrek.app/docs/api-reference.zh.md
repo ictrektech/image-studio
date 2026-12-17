@@ -1660,3 +1660,5 @@ Immich connectivity state without credentials.
 | `detail` | string | 可选 |  |
 | `task` | object | 可选 | Original weight-management task submission; poll the returned task through V-Scheduler. |
 | `task.task_id` | string | 可选 |  |
+
+指定分节点提交 POST /api/v1/generate 时，若调度器拒绝已失效的后端或模型注册，返回 HTTP 409（COMPUTE_MODEL_NOT_REGISTERED）。任务标为失败，停止自动重试。请在算力管理中检查分节点状态与权重，重新注册模型后再提交。网络超时仍按原任务 ID 重试。

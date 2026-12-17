@@ -51,6 +51,31 @@ class SchedulerAdapterTests(unittest.TestCase):
             with self.assertRaises(HTTPException):
                 validate_limits(job)
 
+    def test_application_policy_keeps_limits_and_reference_approval(self):
+        from app.services.scheduler import APPLICATION_PARAMETER_POLICY, has_reference
+        job = SimpleNamespace(model_key="model", model_variant="", width=512, height=512, steps=10, batch_count=1, video_frames=0, hires=False, hires_width=0, hires_height=0, hires_scale=2, hires_steps=0, prompt="test", negative_prompt="", metadata={"init_input_id": "in_ref"}, **{field: JobRecord.model_fields[field].default for field in RUNTIME_PARAMETER_FIELDS})
+        job.backend = "cpu"
+        limits = {"width": 512, "height": 512, "steps": 10, "batch_count": 1, "video_frames": 0, "prompt_characters": 32, "negative_prompt_characters": 32}
+        from app.services.scheduler_binding import execution_settings
+        with patch.object(settings, "scheduler_required", True), patch.object(settings, "scheduler_config", {"execution_settings": execution_settings()}), patch.object(settings, "scheduler_model_limits", {"model": limits}), patch.object(settings, "scheduler_model_parameters", {"model": APPLICATION_PARAMETER_POLICY}), patch.object(settings, "scheduler_reference_models", ["model"]):
+            self.assertTrue(has_reference(job))
+            validate_limits(job)
+            with patch.object(settings, "scheduler_reference_models", []):
+                with self.assertRaises(HTTPException):
+                    validate_limits(job)
+            job.steps = 11
+            with self.assertRaises(HTTPException):
+                validate_limits(job)
+            job.steps = 10
+            job.backend = ""
+            strict = {field: getattr(job, field) for field in RUNTIME_PARAMETER_FIELDS}
+            strict["has_reference"] = False
+            with patch.object(settings, "scheduler_model_parameters", {"model": strict}):
+                validate_limits(job)
+                job.backend = "cpu"
+                with self.assertRaises(HTTPException):
+                    validate_limits(job)
+
     def test_private_storage_config_and_explicit_override(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

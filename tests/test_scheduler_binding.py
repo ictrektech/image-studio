@@ -34,7 +34,7 @@ class BindingTests(unittest.TestCase):
         )
         changes = {field: getattr(settings, field) for field in (
             "scheduler_url", "scheduler_token", "scheduler_executor_token", "scheduler_config",
-            "scheduler_models", "scheduler_model_limits", "scheduler_model_parameters",
+            "scheduler_models", "scheduler_model_limits", "scheduler_model_parameters", "scheduler_reference_models",
         )}
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -90,7 +90,7 @@ class BindingTests(unittest.TestCase):
         client = AsyncMock()
         client.__aenter__.return_value = client
         executor = {'id': 'app.model', 'app_id': binding.APP_ID, 'contract_version': '1', 'task_type': 'image.generate', 'upstream_urls': [binding.UPSTREAM]}
-        with patch("app.services.scheduler.start", new_callable=AsyncMock), patch.object(settings, "scheduler_url", ""), patch.object(settings, "scheduler_token", ""), patch.object(settings, "scheduler_executor_token", ""), patch.object(settings, "scheduler_models", {}), patch.object(settings, "scheduler_model_limits", {}), tempfile.TemporaryDirectory() as directory, patch.object(binding, 'config_path', return_value=Path(directory) / 'binding.json'), patch.object(binding.httpx, 'AsyncClient', return_value=client), patch.object(binding, 'controller', return_value=[executor]), patch.dict(os.environ, {'VOS_USERINFO_URL': 'http://identity/userinfo'}):
+        with patch("app.services.scheduler.start", new_callable=AsyncMock), patch.object(settings, "scheduler_url", ""), patch.object(settings, "scheduler_token", ""), patch.object(settings, "scheduler_executor_token", ""), patch.object(settings, "scheduler_models", {}), patch.object(settings, "scheduler_model_limits", {}), patch.object(settings, "scheduler_reference_models", []), tempfile.TemporaryDirectory() as directory, patch.object(binding, 'config_path', return_value=Path(directory) / 'binding.json'), patch.object(binding.httpx, 'AsyncClient', return_value=client), patch.object(binding, 'controller', return_value=[executor]), patch.dict(os.environ, {'VOS_USERINFO_URL': 'http://identity/userinfo'}):
             client.get.return_value = httpx.Response(200, json={'sub': 'ordinary-user', 'enable': 1}, request=httpx.Request('GET', 'http://identity/userinfo'))
             with TestClient(app) as api:
                 self.assertEqual(api.post('/api/v1/scheduler/binding', json=config).status_code, 403)
@@ -118,5 +118,14 @@ class BindingTests(unittest.TestCase):
                     self.assertEqual(api.post('/api/v1/scheduler/binding', json={**config, 'binding_revision': 5}).status_code, 409)
                     pending.status = 'failed'
                     self.assertEqual(api.post('/api/v1/scheduler/binding', json={**config, 'binding_revision': 5}).status_code, 200)
+                policy = {**config, 'binding_revision': 6, 'model_parameters': {'model': {'policy': 'application'}}, 'reference_models': ['model']}
+                response = api.post('/api/v1/scheduler/binding', json=policy)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(settings.scheduler_model_parameters, policy['model_parameters'])
+                self.assertEqual(settings.scheduler_reference_models, ['model'])
+                invalid = {**policy, 'binding_revision': 7, 'reference_models': ['missing']}
+                self.assertEqual(api.post('/api/v1/scheduler/binding', json=invalid).status_code, 422)
+                invalid = {**policy, 'binding_revision': 8, 'model_parameters': {'model': {'policy': 'other'}}}
+                self.assertEqual(api.post('/api/v1/scheduler/binding', json=invalid).status_code, 422)
                 saved.chmod(0o644)
                 self.assertEqual(api.post('/api/v1/scheduler/binding', json={**config, 'binding_revision': 4}).status_code, 503)

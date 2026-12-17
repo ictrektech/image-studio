@@ -58,6 +58,7 @@ class Settings:
     scheduler_models = scheduler_config.get("models", {})
     scheduler_model_limits = scheduler_config.get("model_limits", {})
     scheduler_model_parameters = scheduler_config.get("model_parameters", {})
+    scheduler_reference_models = scheduler_config.get("reference_models", [])
 
     @property
     def sessions_dir(self) -> Path:

@@ -135,10 +135,21 @@ async def bind(request: Request):
             limits = config["model_limits"].get(model, {})
             if not isinstance(limits, dict) or any(type(limits.get(field)) is not int or limits[field] < 0 for field in ("width", "height", "steps", "batch_count", "video_frames", "prompt_characters", "negative_prompt_characters")):
                 raise ValueError()
-            from app.services.scheduler import RUNTIME_PARAMETER_FIELDS
+            from app.services.scheduler import APPLICATION_PARAMETER_POLICY, RUNTIME_PARAMETER_FIELDS
             parameters = config.get("model_parameters", {}).get(model)
-            if not isinstance(parameters, dict) or set(parameters) != set(RUNTIME_PARAMETER_FIELDS) | {"has_reference"}:
+            if parameters != APPLICATION_PARAMETER_POLICY and (
+                not isinstance(parameters, dict)
+                or set(parameters) != set(RUNTIME_PARAMETER_FIELDS) | {"has_reference"}
+            ):
                 raise ValueError()
+        references = config.get("reference_models", [])
+        if (
+            not isinstance(references, list)
+            or len(references) > 512
+            or any(not isinstance(model, str) or model not in config["models"] for model in references)
+            or len(set(references)) != len(references)
+        ):
+            raise ValueError()
         for field in ("models", "gateway_executors"):
             mapping = config.get(field, {})
             if not isinstance(mapping, dict) or len(mapping) > 512 or any(not isinstance(model, str) or not isinstance(executor, str) or not model or not executor for model, executor in mapping.items()):
@@ -178,6 +189,7 @@ async def bind(request: Request):
         settings.scheduler_models = config["models"]
         settings.scheduler_model_limits = config["model_limits"]
         settings.scheduler_model_parameters = config["model_parameters"]
+        settings.scheduler_reference_models = config.get("reference_models", [])
         settings.scheduler_config = config
     await scheduler.start()
     return {"configured": True, "binding_revision": config["binding_revision"]}

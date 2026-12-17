@@ -22,6 +22,7 @@ _executions: dict[str, asyncio.Task] = {}
 _locks: dict[str, asyncio.Lock] = {}
 _submission_lock = asyncio.Lock()
 RUNTIME_PARAMETER_FIELDS = ("weight_type", "tensor_type_rules", "cache_mode", "cache_option", "qwen_image_layers", "vae_tiling", "vae_tile_size", "vae_tile_overlap", "temporal_tiling", "temporal_tile_frames", "temporal_tile_overlap", "max_vram", "stream_layers", "auto_fit", "clip_on_cpu", "offload_to_cpu", "vae_cpu_fallback", "backend", "params_backend")
+APPLICATION_PARAMETER_POLICY = {"policy": "application"}
 
 
 def _atomic(path: Path, value: dict, *, durable: bool = True) -> None:
@@ -70,8 +71,12 @@ def model_id(job: JobRecord) -> str:
     return job.model_key + ("@" + job.model_variant if job.model_variant else "")
 
 
+def has_reference(job: JobRecord) -> bool:
+    return bool(job.metadata.get("init_input_id") or (job.metadata.get("init_job_id") and job.metadata.get("init_filename")))
+
+
 def runtime_parameters(job: JobRecord) -> dict:
-    return {**{field: getattr(job, field) for field in RUNTIME_PARAMETER_FIELDS}, "has_reference": bool(job.metadata.get("init_input_id") or (job.metadata.get("init_job_id") and job.metadata.get("init_filename")))}
+    return {**{field: getattr(job, field) for field in RUNTIME_PARAMETER_FIELDS}, "has_reference": has_reference(job)}
 
 
 def validate_limits(job: JobRecord) -> None:
@@ -85,9 +90,11 @@ def validate_limits(job: JobRecord) -> None:
     from app.services.scheduler_binding import execution_settings
     if settings.scheduler_config.get("execution_settings") != execution_settings():
         raise HTTPException(503, "Runtime settings no longer match calibrated binding")
+    model = model_id(job)
     validate_calibrated_job(
-        job, settings.scheduler_model_limits.get(model_id(job), {}),
-        settings.scheduler_model_parameters.get(model_id(job)),
+        job, settings.scheduler_model_limits.get(model, {}),
+        settings.scheduler_model_parameters.get(model),
+        reference_allowed=model in settings.scheduler_reference_models,
     )
 
 
@@ -100,9 +107,20 @@ def validate_remote_job(job: JobRecord, limits: dict, parameters: dict) -> None:
         validate_calibrated_job(job, limits, parameters)
 
 
-def validate_calibrated_job(job: JobRecord, limits: dict, parameters: dict | None) -> None:
-    if parameters != runtime_parameters(job):
-        raise HTTPException(422, "Runtime parameters are not calibrated for this model")
+def validate_calibrated_job(job: JobRecord, limits: dict, parameters: dict | None, *, reference_allowed: bool | None = None) -> None:
+    if parameters != APPLICATION_PARAMETER_POLICY:
+        runtime = runtime_parameters(job)
+        expected = parameters
+        if reference_allowed is not None:
+            if not isinstance(parameters, dict):
+                expected = None
+            else:
+                expected = {key: value for key, value in parameters.items() if key != "has_reference"}
+                runtime = {key: value for key, value in runtime.items() if key != "has_reference"}
+        if expected != runtime:
+            raise HTTPException(422, "Runtime parameters are not calibrated for this model")
+    if reference_allowed is not None and has_reference(job) and not reference_allowed:
+        raise HTTPException(422, "Reference image is not calibrated for this model")
     for field in ("width", "height", "steps", "batch_count", "video_frames"):
         maximum = limits.get(field)
         if type(maximum) is not int or maximum < 0 or getattr(job, field) > maximum:

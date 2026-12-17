@@ -1270,6 +1270,8 @@ Request body: application/json
 
 `object`
 
+Image Studio uses the exact native model ID (including @variant) first, then a shared calibration for matching hardware, profile and task. With model_parameters={"policy":"application"}, Image Studio selects quantization and VAE settings from its catalog. Models must be advertised and weights ready. Use Models & Upstreams → Image Studio → Test. Shared image generation allows one image, up to 50 steps and no high-resolution pass. Maximum dimensions are 1024×1024 on Thor and AMD CUDA, 512×512 on Orin and ARM CPU. For HTTP 422, check the named field, requested value and maximum. Strict overrides still compare the full parameter set. POST /api/v1/scheduler/binding grants local reference access via reference_models. For remote application policies only model_limits.reference_allowed=true permits reference images. GET /api/v1/compute/placements returns has_reference=null for optional references and false for text-only generation. Sync existing remote registrations again to apply new rules. Routes and authentication are unchanged. The full runtime fields below apply only to strict policies.
+
 | Field | Type | Requirement | Description |
 | --- | --- | --- | --- |
 | `protocol_version` | integer | Required |  · const=1 |

@@ -55,7 +55,18 @@ class SchedulerAdapterTests(unittest.TestCase):
         from app.services.scheduler import APPLICATION_PARAMETER_POLICY, has_reference
         job = SimpleNamespace(model_key="model", model_variant="", width=512, height=512, steps=10, batch_count=1, video_frames=0, hires=False, hires_width=0, hires_height=0, hires_scale=2, hires_steps=0, prompt="test", negative_prompt="", metadata={"init_input_id": "in_ref"}, **{field: JobRecord.model_fields[field].default for field in RUNTIME_PARAMETER_FIELDS})
         job.backend = "cpu"
+        job.weight_type = "q4"
+        job.vae_tile_size = ""
         limits = {"width": 512, "height": 512, "steps": 10, "batch_count": 1, "video_frames": 0, "prompt_characters": 32, "negative_prompt_characters": 32}
+        from app.services.scheduler import validate_remote_job, valid_parameter_policy
+        self.assertTrue(valid_parameter_policy(APPLICATION_PARAMETER_POLICY))
+        self.assertFalse(valid_parameter_policy({"policy": "application", "backend": "cpu"}))
+        self.assertFalse(valid_parameter_policy({"policy": "unknown"}))
+        with self.assertRaisesRegex(HTTPException, "Reference image"):
+            validate_remote_job(job, limits, APPLICATION_PARAMETER_POLICY)
+        validate_remote_job(job, {**limits, "reference_allowed": True}, APPLICATION_PARAMETER_POLICY)
+        with self.assertRaisesRegex(HTTPException, "requested=512, maximum=256"):
+            validate_remote_job(job, {**limits, "reference_allowed": True, "width": 256}, APPLICATION_PARAMETER_POLICY)
         from app.services.scheduler_binding import execution_settings
         with patch.object(settings, "scheduler_required", True), patch.object(settings, "scheduler_config", {"execution_settings": execution_settings()}), patch.object(settings, "scheduler_model_limits", {"model": limits}), patch.object(settings, "scheduler_model_parameters", {"model": APPLICATION_PARAMETER_POLICY}), patch.object(settings, "scheduler_reference_models", ["model"]):
             self.assertTrue(has_reference(job))

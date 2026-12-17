@@ -19,7 +19,7 @@ from fastapi import Path as RoutePath
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
-from app.services.scheduler import RUNTIME_PARAMETER_FIELDS, _atomic, direct_remote_policy
+from app.services.scheduler import APPLICATION_PARAMETER_POLICY, RUNTIME_PARAMETER_FIELDS, _atomic, direct_remote_policy, valid_parameter_policy
 from app.services.models import get_model_def, list_model_defs
 from app.services.weight_sync import (
     bundle_revision, deployment_client, deployment_request, sync_weights, target_models, target_sources_ready,
@@ -259,6 +259,8 @@ async def compute_placements(authorization: str = Header(default="")):
             "runtime_parameters": {key: value for key, value in row["model_parameters"].items()
                                    if key in RUNTIME_PARAMETER_FIELDS},
             "has_reference": None if direct_remote_policy(row.get("model_limits"), row["model_parameters"])
+            else (None if row.get("model_limits", {}).get("reference_allowed") is True else False)
+            if row["model_parameters"] == APPLICATION_PARAMETER_POLICY
             else row["model_parameters"].get("has_reference") is True,
         }
         for row in registrations if ready.get(row["deployment_id"], {}).get(row["model_id"]) == row["executor_id"]
@@ -335,7 +337,7 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allo
             not isinstance(result.get("model_limits"), dict)
             or not isinstance(result.get("model_parameters"), dict)
             or (not direct_remote_policy(result["model_limits"], result["model_parameters"])
-                and set(result["model_parameters"]) != set(RUNTIME_PARAMETER_FIELDS) | {"has_reference"})
+                and not valid_parameter_policy(result["model_parameters"]))
         ):
             raise HTTPException(503, "COMPUTE_CALIBRATION_RECEIPT_INVALID")
         record.update(

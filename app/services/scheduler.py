@@ -102,9 +102,18 @@ def direct_remote_policy(limits: dict | None, parameters: dict) -> bool:
     return (limits, parameters) == ({}, {"policy": "direct"})
 
 
+def valid_parameter_policy(parameters: object) -> bool:
+    return parameters == APPLICATION_PARAMETER_POLICY or (
+        isinstance(parameters, dict) and set(parameters) == set(RUNTIME_PARAMETER_FIELDS) | {"has_reference"}
+    )
+
+
 def validate_remote_job(job: JobRecord, limits: dict, parameters: dict) -> None:
     if not direct_remote_policy(limits, parameters):
-        validate_calibrated_job(job, limits, parameters)
+        allowed = None
+        if parameters == APPLICATION_PARAMETER_POLICY:
+            allowed = isinstance(limits, dict) and limits.get("reference_allowed") is True
+        validate_calibrated_job(job, limits, parameters, reference_allowed=allowed)
 
 
 def validate_calibrated_job(job: JobRecord, limits: dict, parameters: dict | None, *, reference_allowed: bool | None = None) -> None:
@@ -124,7 +133,7 @@ def validate_calibrated_job(job: JobRecord, limits: dict, parameters: dict | Non
     for field in ("width", "height", "steps", "batch_count", "video_frames"):
         maximum = limits.get(field)
         if type(maximum) is not int or maximum < 0 or getattr(job, field) > maximum:
-            raise HTTPException(422, "Job exceeds calibrated model limit: " + field)
+            raise HTTPException(422, f"Job exceeds calibrated model limit: {field} (requested={getattr(job, field)}, maximum={maximum})")
     for field in ("prompt", "negative_prompt"):
         maximum = limits.get(field + "_characters")
         if type(maximum) is not int or len(getattr(job, field)) > maximum:
@@ -135,7 +144,7 @@ def validate_calibrated_job(job: JobRecord, limits: dict, parameters: dict | Non
         for field, value in (("hires_width", width), ("hires_height", height), ("hires_steps", job.hires_steps or job.steps)):
             maximum = limits.get(field)
             if type(maximum) is not int or value > maximum:
-                raise HTTPException(422, "Job exceeds calibrated model limit: " + field)
+                raise HTTPException(422, f"Job exceeds calibrated model limit: {field} (requested={value}, maximum={maximum})")
 
 
 async def submit(job: JobRecord, operator_authorization: str = "") -> None:

@@ -127,7 +127,7 @@ async def bind(request: Request):
         # A coordinator can deploy remote compute without any approved local model.
         if not isinstance(config.get("models"), dict) or len(config["models"]) > 512:
             raise ValueError()
-        if not isinstance(config.get("model_limits"), dict):
+        if not isinstance(config.get("model_limits"), dict) or not isinstance(config.get("model_parameters"), dict):
             raise ValueError()
         if config.get("execution_settings") != execution_settings():
             raise ValueError()
@@ -135,12 +135,8 @@ async def bind(request: Request):
             limits = config["model_limits"].get(model, {})
             if not isinstance(limits, dict) or any(type(limits.get(field)) is not int or limits[field] < 0 for field in ("width", "height", "steps", "batch_count", "video_frames", "prompt_characters", "negative_prompt_characters")):
                 raise ValueError()
-            from app.services.scheduler import APPLICATION_PARAMETER_POLICY, RUNTIME_PARAMETER_FIELDS
-            parameters = config.get("model_parameters", {}).get(model)
-            if parameters != APPLICATION_PARAMETER_POLICY and (
-                not isinstance(parameters, dict)
-                or set(parameters) != set(RUNTIME_PARAMETER_FIELDS) | {"has_reference"}
-            ):
+            from app.services.scheduler import valid_parameter_policy
+            if not valid_parameter_policy(config.get("model_parameters", {}).get(model)):
                 raise ValueError()
         references = config.get("reference_models", [])
         if (

@@ -501,3 +501,15 @@ Image Studio uses the exact native model ID (including @variant) first, then a s
 指定分节点提交 POST /api/v1/generate 时，若调度器拒绝已失效的后端或模型注册，返回 HTTP 409（COMPUTE_MODEL_NOT_REGISTERED）。任务标为失败，停止自动重试。请在算力管理中检查分节点状态与权重，重新注册模型后再提交。网络超时仍按原任务 ID 重试。
 
 When the scheduler rejects a stale worker or model registration, POST /api/v1/generate with compute_deployment_id returns HTTP 409 (COMPUTE_MODEL_NOT_REGISTERED). The job fails and stops retrying. Check worker readiness and weights in compute management, register the model again and resubmit. Network timeouts still retry with the original job ID.
+
+## 权重识别和任务绑定
+
+在 Image Studio 的模型列表或 GET /api/v1/models 中检查变体。仅当 current 下指定的主权重和所需组件均非空时才可就绪，Q4 与 Q8 不互相替代。缺少本机权重时 POST /api/v1/generate 返回 409，请补齐对应文件再提交。
+
+POST /api/v1/scheduler/binding 保留并跳过空白或损坏的历史任务记录。已接收的未结束任务仍会阻止重新绑定（409），请等待任务结束再试。
+
+## Weight detection and job binding
+
+Check variants in Image Studio or GET /api/v1/models. Readiness requires the named primary weight under current and all required components to be nonempty. Q4 and Q8 are distinct. If POST /api/v1/generate returns 409 for missing local weights, install the requested files and retry.
+
+POST /api/v1/scheduler/binding skips empty or corrupt historical job records without deleting them. Accepted active jobs still block rebinding (409). Retry after completion.

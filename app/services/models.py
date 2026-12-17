@@ -1375,17 +1375,15 @@ def model_info(item: dict[str, Any]) -> ModelInfo:
 
 
 def _model_payload(item: dict[str, Any], include_variants: bool = False) -> dict[str, Any]:
-    resolved = None
     size = None
     expected_size = item.get("expected_size") or MODEL_SIZES.get(item["key"])
-    registered_files = list(item.get("files") or [])
-    for rel in _relative_candidates(item):
-        candidate = settings.modelhub_root / rel
-        found = _resolve_model_file(candidate, registered_files[0] if registered_files else None)
-        if found:
-            resolved = found
-            size = expected_size or found.stat().st_size
-            break
+    resolved = _primary_file(item, settings.modelhub_root)
+    if resolved:
+        try:
+            _runtime_paths(item, settings.modelhub_root)
+            size = expected_size or resolved.stat().st_size
+        except (FileNotFoundError, NotADirectoryError):
+            resolved = None
 
     fallback = settings.modelhub_root / _relative_candidates(item)[0]
     dirty_partial = _has_incomplete_markers(item)
@@ -1451,8 +1449,10 @@ def runtime_paths_for(key: str, variant_id: str = "", *, modelhub_root: Path | N
     下到了 main/其他 revision 目录），回退扫描该仓库所有 snapshot 目录，
     命中即用，避免"同仓库多文件分散到不同 snapshot 导致辅助文件缺失"。
     """
-    item = get_model_def(key, variant_id)
-    root = modelhub_root or settings.modelhub_root
+    return _runtime_paths(get_model_def(key, variant_id), modelhub_root or settings.modelhub_root)
+
+
+def _runtime_paths(item: dict[str, Any], root: Path) -> dict[str, Path]:
     roles: dict[str, Path] = {}
     missing: list[str] = []
     for role, rel in (item["runtime"].get("roles") or {}).items():
@@ -1461,7 +1461,7 @@ def runtime_paths_for(key: str, variant_id: str = "", *, modelhub_root: Path | N
             repo_root = root / "export" / spec["source"] / spec["model_id"]
             # 1) 优先 current
             candidate = repo_root / "current" / rel
-            if candidate.exists():
+            if _nonempty_file(candidate):
                 found = candidate
                 break
             # 2) 回退：扫描所有 snapshot 目录（current 可能只指向部分文件所在 revision）
@@ -1469,7 +1469,7 @@ def runtime_paths_for(key: str, variant_id: str = "", *, modelhub_root: Path | N
             if snapshots_dir.is_dir():
                 for snap in sorted(snapshots_dir.iterdir(), reverse=True):
                     candidate = snap / rel
-                    if candidate.exists():
+                    if _nonempty_file(candidate):
                         found = candidate
                         break
                 if found:
@@ -1483,22 +1483,28 @@ def runtime_paths_for(key: str, variant_id: str = "", *, modelhub_root: Path | N
     return roles
 
 
-def _resolve_model_file(path: Path, preferred_rel: str | None = None) -> Path | None:
-    # 多文件仓库（diffusion + 文本编码器同仓）必须用注册清单里的主模型文件，
-    # 不能按体积猜——umt5/qwen3vl 等编码器常比小尺寸 diffusion 模型更大。
-    if preferred_rel:
-        preferred = path / preferred_rel
-        if preferred.is_file() and _is_model_file(preferred):
-            return preferred
-    if path.is_file() and _is_model_file(path):
-        return path
-    if not path.is_dir():
-        return None
-    for pattern in MODEL_FILE_PATTERNS:
-        matches = sorted((p for p in path.rglob(pattern) if p.is_file()), key=lambda p: p.stat().st_size, reverse=True)
-        if matches:
-            return matches[0]
-    return None
+def _nonempty_file(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _primary_file(item: dict[str, Any], root: Path) -> Path | None:
+    # Only the first source supplies the primary weight. Other sources may
+    # contain larger encoders or an entirely different quantization.
+    source = item["sources"][0]
+    current = root / "export" / source["source"] / source["model_id"] / "current"
+    files = item.get("files") or source.get("files")
+    if files:
+        path = current / files[0]
+        return path if _is_model_file(path) and _nonempty_file(path) else None
+    if _is_model_file(current) and _nonempty_file(current):
+        return current
+    # A catalog entry without a file name is usable only if unambiguous.
+    candidates = (p for p in current.rglob("*") if _is_model_file(p) and _nonempty_file(p))
+    first = next(candidates, None)
+    return first if next(candidates, None) is None else None
 
 
 def _is_model_file(path: Path) -> bool:
@@ -1684,14 +1690,7 @@ async def assert_model_hub_ready(key: str, variant_id: str = "") -> None:
 
 def model_path_for(key: str, variant_id: str = "", *, modelhub_root: Path | None = None) -> Path:
     item = get_model_def(key, variant_id)
-    if modelhub_root is not None:
-        primary = item["files"][0]
-        for repo in _relative_candidates(item):
-            path = modelhub_root / repo / primary
-            if path.is_file() and _is_model_file(path):
-                return path
-        raise FileNotFoundError(primary)
-    info = ModelInfo(**_model_payload(item))
-    if not info.resolved_path:
-        raise FileNotFoundError(info.access_path)
-    return Path(info.resolved_path)
+    path = _primary_file(item, modelhub_root or settings.modelhub_root)
+    if path is None:
+        raise FileNotFoundError(f"{key} {variant_id}: {(item.get('files') or ['current'])[0]}")
+    return path

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from app.config import settings
 from app.models import JobRecord
@@ -41,28 +45,42 @@ def job_path(user_key: str, job_id: str) -> Path:
 def save_job(job: JobRecord) -> None:
     job.updated_at = datetime.utcnow()
     path = job_path(job.user_key, job.job_id)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(job.model_dump_json(indent=2), encoding="utf-8")
-    temporary.replace(path)
+    # Concurrent writers must never truncate another writer's published file.
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(job.model_dump_json(indent=2).encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            temporary.replace(path)
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def read_job_record(path: Path) -> JobRecord | None:
+    try:
+        return JobRecord.model_validate_json(path.read_bytes())
+    except (FileNotFoundError, ValidationError):
+        # Retain damaged records for diagnosis. Other I/O errors must not
+        # silently make a mounted job store appear idle.
+        return None
 
 
 def load_job(user_key: str, job_id: str) -> JobRecord | None:
-    path = job_path(user_key, job_id)
-    if not path.exists():
-        return None
-    return JobRecord.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    return read_job_record(job_path(user_key, job_id))
 
 
 def list_jobs(user_key: str) -> list[JobRecord]:
     path = settings.jobs_dir / user_key
     if not path.exists():
         return []
-    jobs = []
-    for item in sorted(path.glob("*.json"), reverse=True):
-        try:
-            jobs.append(JobRecord.model_validate(json.loads(item.read_text(encoding="utf-8"))))
-        except Exception:
-            continue
+    jobs = [job for item in path.glob("*.json") if (job := read_job_record(item)) is not None]
     return sorted(jobs, key=lambda job: job.created_at, reverse=True)
 
 
@@ -70,9 +88,8 @@ def reconcile_orphaned_active_jobs() -> None:
     if not settings.jobs_dir.exists():
         return
     for path in settings.jobs_dir.glob("*/*.json"):
-        try:
-            job = JobRecord.model_validate(json.loads(path.read_text(encoding="utf-8")))
-        except Exception:
+        job = read_job_record(path)
+        if job is None:
             continue
         if job.metadata.get("scheduler_managed"):
             continue

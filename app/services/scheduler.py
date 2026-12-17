@@ -14,7 +14,7 @@ import httpx
 from fastapi import APIRouter, Header, HTTPException
 from app.config import settings
 from app.models import JobRecord
-from app.services.storage import load_job, save_job
+from app.services.storage import load_job, read_job_record, save_job
 
 router = APIRouter(prefix="/api/v1/scheduler")
 _loop: asyncio.Task | None = None
@@ -242,7 +242,9 @@ async def _outbox() -> None:
     while True:
         for path in settings.jobs_dir.glob("*/*.json"):
             try:
-                job = JobRecord.model_validate_json(path.read_text())
+                job = read_job_record(path)
+                if job is None:
+                    continue
                 if not job.metadata.get("scheduler_managed") or (job.status == "failed" and not job.metadata.get("scheduler_task_id")):
                     continue
                 if not job.metadata.get("scheduler_task_id"):

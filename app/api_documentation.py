@@ -186,5 +186,7 @@ def build_openapi(app) -> dict:
         "Scheduler binding accepts only the verified V-Scheduler application identity; execution callbacks require its separately provisioned executor token. "
         "Do not expose trusted-network fallback routes as an independent public account-authentication boundary."
     )
+    spec["info"]["description"] += " 在 Image Studio 的模型列表或 GET /api/v1/models 中检查变体。仅当 current 下指定的主权重和所需组件均非空时才可就绪，Q4 与 Q8 不互相替代。缺少本机权重时 POST /api/v1/generate 返回 409，请补齐对应文件再提交。 POST /api/v1/scheduler/binding 保留并跳过空白或损坏的历史任务记录。已接收的未结束任务仍会阻止重新绑定（409），请等待任务结束再试。"
+    spec["info"]["description"] += " Check variants in Image Studio or GET /api/v1/models. Readiness requires the named primary weight under current and all required components to be nonempty. Q4 and Q8 are distinct. If POST /api/v1/generate returns 409 for missing local weights, install the requested files and retry. POST /api/v1/scheduler/binding skips empty or corrupt historical job records without deleting them. Accepted active jobs still block rebinding (409). Retry after completion."
     app.openapi_schema = spec
     return spec

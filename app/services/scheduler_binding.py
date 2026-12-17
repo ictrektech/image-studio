@@ -161,9 +161,9 @@ async def bind(request: Request):
     # tasks and native executions retain their original identity until stopped.
     async with scheduler._submission_lock:
         with lock:
-            from app.services.storage import load_job
+            from app.services.storage import read_job_record
             from app.config import settings
-            pending = [load_job(path.parent.name, path.stem) for path in settings.jobs_dir.glob("*/*.json")]
+            pending = (read_job_record(path) for path in settings.jobs_dir.glob("*/*.json"))
             if any(not task.done() for task in scheduler._executions.values()) or any(job and job.metadata.get("scheduler_managed") and job.metadata.get("scheduler_task_id") and job.status not in {"succeeded", "failed"} for job in pending):
                 raise HTTPException(409, "Binding waits for active execution")
             path = config_path()

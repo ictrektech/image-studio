@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import os
 import tempfile
@@ -14,6 +15,7 @@ from app.config import settings
 from app.services import scheduler_binding as binding
 from app.services.scheduler import RUNTIME_PARAMETER_FIELDS
 from app.models import JobRecord
+from app.services.storage import save_job, load_job
 
 
 class BindingTests(unittest.TestCase):
@@ -38,7 +40,7 @@ class BindingTests(unittest.TestCase):
         )}
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch.multiple(settings, **changes),
+            patch.multiple(settings, data_dir=Path(directory), **changes),
             patch.object(binding, "config_path", return_value=Path(directory) / "scheduler.json"),
             patch.object(binding.httpx, "AsyncClient", return_value=identity),
             patch.object(binding, "controller", return_value=[]),
@@ -46,6 +48,11 @@ class BindingTests(unittest.TestCase):
             patch.dict(os.environ, {"VOS_USERINFO_URL": "http://identity/userinfo"}),
             TestClient(app) as api,
         ):
+            folder = settings.jobs_dir / "fixture"
+            folder.mkdir(parents=True)
+            damaged = [b"", b'{"status":', b"{}", b"\xff"]
+            for index, raw in enumerate(damaged):
+                (folder / f"{index}.json").write_bytes(raw)
             response = api.post("/api/v1/scheduler/binding", json=config, headers={"Authorization": "Bearer fixture"})
             self.assertEqual(response.status_code, 200, response.text)
             status = api.get("/api/v1/scheduler/binding").json()
@@ -53,6 +60,24 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(status["approved_model_count"], 0)
             self.assertEqual(settings.scheduler_models, {})
             self.assertEqual(settings.scheduler_url, binding.URL)
+
+            for index, raw in enumerate(damaged):
+                self.assertEqual((folder / f"{index}.json").read_bytes(), raw)
+            now = datetime.utcnow()
+            job = JobRecord(
+                job_id="active", user_key="fixture", status="running", model_key="sd15",
+                model_path="fixture", prompt="test", width=512, height=512, steps=1,
+                cfg_scale=1, sampler="euler", seed=0, batch_count=1, created_at=now, updated_at=now,
+                metadata={"scheduler_managed": True, "scheduler_task_id": "active"},
+            )
+            save_job(job)
+            job.status = "failed"
+            with patch("os.fsync", side_effect=OSError), self.assertRaises(OSError):
+                save_job(job)
+            self.assertEqual(load_job("fixture", "active").status, "running")
+            self.assertFalse(list(folder.glob("*.tmp")))
+            response = api.post("/api/v1/scheduler/binding", json=config, headers={"Authorization": "Bearer fixture"})
+            self.assertEqual(response.status_code, 409, response.text)
 
     def test_legacy_vos_application_identity_is_checked_not_bypassed(self):
         app = FastAPI()
@@ -111,7 +136,7 @@ class BindingTests(unittest.TestCase):
                 self.assertEqual(api.get('/api/v1/scheduler/binding').json()['configured'], False)
                 self.assertEqual(api.post('/api/v1/scheduler/binding', json={**config, 'binding_revision': 3}).status_code, 200)
                 pending = SimpleNamespace(status="queued", metadata={"scheduler_managed": True})
-                with patch('app.services.storage.load_job', return_value=pending), patch.object(Path, 'glob', return_value=[Path('owned/pending.json')]):
+                with patch('app.services.storage.read_job_record', return_value=pending), patch.object(Path, 'glob', return_value=[Path('owned/pending.json')]):
                     response = api.post('/api/v1/scheduler/binding', json={**config, 'binding_revision': 4})
                     self.assertEqual(response.status_code, 200, response.text)
                     pending.metadata['scheduler_task_id'] = 'accepted'

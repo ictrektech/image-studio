@@ -1662,3 +1662,9 @@ Immich connectivity state without credentials.
 | `task.task_id` | string | Optional |  |
 
 When the scheduler rejects a stale worker or model registration, POST /api/v1/generate with compute_deployment_id returns HTTP 409 (COMPUTE_MODEL_NOT_REGISTERED). The job fails and stops retrying. Check worker readiness and weights in compute management, register the model again and resubmit. Network timeouts still retry with the original job ID.
+
+## Weight detection and job binding
+
+Check variants in Image Studio or GET /api/v1/models. Readiness requires the named primary weight under current and all required components to be nonempty. Q4 and Q8 are distinct. If POST /api/v1/generate returns 409 for missing local weights, install the requested files and retry.
+
+POST /api/v1/scheduler/binding skips empty or corrupt historical job records without deleting them. Accepted active jobs still block rebinding (409). Retry after completion.

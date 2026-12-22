@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import type { GeneratePayload } from '../../api/client'
-import type { CompareMode, ComparePair, CompareTarget } from './types'
+import type { CompareMode, CompareTarget } from './types'
+
+export const MAX_COMPARE_TARGETS = 6
 
 export interface PendingReuse {
   patch: Partial<GeneratePayload>
@@ -11,8 +13,12 @@ export interface PendingReuse {
   nonce: number
 }
 
-interface CompareState {
-  pair: ComparePair
+export interface CompareState {
+  targets: CompareTarget[]
+  /** 基准图在 targets 中的下标 */
+  baseline: number
+  /** 舞台上与基准对比的图在 targets 中的下标 */
+  active: number
   open: boolean
   mode: CompareMode
   pendingReuse: PendingReuse | null
@@ -21,7 +27,9 @@ interface CompareState {
 const HASH_PREFIX = '#compare'
 
 let nonce = 0
-let state: CompareState = { pair: {}, open: false, mode: 'wipe', pendingReuse: null }
+let state: CompareState = {
+  targets: [], baseline: 0, active: 0, open: false, mode: 'wipe', pendingReuse: null,
+}
 const listeners = new Set<() => void>()
 
 function emit() {
@@ -43,10 +51,35 @@ export function useCompareState(): CompareState {
   return useSyncExternalStore(subscribe, () => state, () => state)
 }
 
-// ── hash 同步（#compare?left=<jobId>/<filename>&right=…&mode=wipe）────────────
+// ── 选择与基准的纯函数（供测试） ──────────────────────────────────────────
 
-function encodeTarget(target?: CompareTarget): string {
-  if (!target) return ''
+export function sameTarget(a: CompareTarget | undefined, b: CompareTarget): boolean {
+  return !!a && a.jobId === b.jobId && a.filename === b.filename
+}
+
+/** 把基准/对比对象下标收进合法范围；只有一张时两者相同。 */
+export function normalizeSelection(count: number, baseline: number, active: number): { baseline: number; active: number } {
+  if (count <= 0) return { baseline: 0, active: 0 }
+  const clamp = (value: number, fallback: number) => {
+    if (!Number.isFinite(value)) return fallback
+    return Math.min(Math.max(0, Math.trunc(value)), count - 1)
+  }
+  const base = clamp(baseline, 0)
+  if (count === 1) return { baseline: base, active: base }
+  let next = clamp(active, base === 0 ? 1 : 0)
+  if (next === base) next = base === 0 ? 1 : 0
+  return { baseline: base, active: next }
+}
+
+export function addCompareTarget(targets: CompareTarget[], target: CompareTarget): CompareTarget[] {
+  if (targets.some(item => sameTarget(item, target))) return targets
+  if (targets.length >= MAX_COMPARE_TARGETS) return targets
+  return [...targets, target]
+}
+
+// ── hash 同步（#compare?item=<jobId>/<filename>&…&base=0&active=1&mode=wipe）──
+
+function encodeTarget(target: CompareTarget): string {
   return [target.jobId, target.filename].map(part => encodeURIComponent(part)).join('/')
 }
 
@@ -68,77 +101,106 @@ function syncHash() {
     return
   }
   const params = new URLSearchParams()
-  const left = encodeTarget(state.pair.left)
-  const right = encodeTarget(state.pair.right)
-  if (left) params.set('left', left)
-  if (right) params.set('right', right)
+  for (const target of state.targets) params.append('item', encodeTarget(target))
+  params.set('base', String(state.baseline))
+  params.set('active', String(state.active))
   params.set('mode', state.mode)
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${HASH_PREFIX}?${params.toString()}`)
 }
 
-function readHash(): { pair: ComparePair; mode: CompareMode; hasPair: boolean } {
-  const empty = { pair: {}, mode: 'wipe' as CompareMode, hasPair: false }
+function parseIndex(raw: string | null, fallback: number): number {
+  if (raw === null || raw.trim() === '') return fallback
+  const value = Number(raw)
+  return Number.isInteger(value) ? value : fallback
+}
+
+function readHash(): { targets: CompareTarget[]; baseline: number; active: number; mode: CompareMode; hasSelection: boolean } {
+  const empty = { targets: [], baseline: 0, active: 0, mode: 'wipe' as CompareMode, hasSelection: false }
   if (typeof window === 'undefined' || !window.location.hash.startsWith(HASH_PREFIX)) return empty
   const raw = window.location.hash.slice(HASH_PREFIX.length)
   const params = new URLSearchParams(raw.startsWith('?') ? raw.slice(1) : raw)
-  const left = decodeTarget(params.get('left') || '')
-  const right = decodeTarget(params.get('right') || '')
+  const items = params.getAll('item').map(decodeTarget).filter((target): target is CompareTarget => !!target)
+  // 兼容旧版 left/right 两个参数的链接
+  const legacy = [decodeTarget(params.get('left') || ''), decodeTarget(params.get('right') || '')]
+    .filter((target): target is CompareTarget => !!target)
+  let targets: CompareTarget[] = []
+  for (const target of (items.length ? items : legacy)) targets = addCompareTarget(targets, target)
   const mode = (params.get('mode') as CompareMode) || 'wipe'
-  return { pair: { left, right }, mode, hasPair: !!(left || right) }
+  const selection = normalizeSelection(
+    targets.length,
+    parseIndex(params.get('base'), 0),
+    parseIndex(params.get('active'), 1),
+  )
+  return { targets, ...selection, mode, hasSelection: targets.length >= 2 }
 }
 
 /** 页面加载时若 URL 带对比参数，直接打开对比视图。 */
 export function initCompareFromHash() {
-  const { pair, mode, hasPair } = readHash()
-  if (!hasPair) return
-  state = { ...state, pair, mode, open: true }
+  const { targets, baseline, active, mode, hasSelection } = readHash()
+  if (!hasSelection) return
+  state = { ...state, targets, baseline, active, mode, open: true }
   emit()
 }
 
 // ── 操作 ──────────────────────────────────────────────────────────────────
 
-export function setCompareSide(side: 'left' | 'right', target: CompareTarget | undefined) {
-  setState({ pair: { ...state.pair, [side]: target } })
+function removeAt(index: number) {
+  const next = state.targets.filter((_, i) => i !== index)
+  let baseline = state.baseline
+  let active = state.active
+  if (index < baseline) baseline -= 1
+  if (index < active) active -= 1
+  setState({
+    targets: next,
+    ...normalizeSelection(next.length, baseline, active),
+    ...(next.length < 2 ? { open: false } : {}),
+  })
 }
 
-/** 追加一侧：左侧空位优先，两侧都满时覆盖右侧（配合"最多选 2 张"的交互）。 */
-export function pushCompareTarget(target: CompareTarget) {
-  const { left, right } = state.pair
-  if (!left) return setCompareSide('left', target)
-  if (left.jobId === target.jobId && left.filename === target.filename) return
-  if (!right) return setCompareSide('right', target)
-  setCompareSide('right', target)
-}
-
-const sameTarget = (a: CompareTarget | undefined, b: CompareTarget) =>
-  !!a && a.jobId === b.jobId && a.filename === b.filename
-
-/** 勾选/取消勾选：再点已选项即取消，取消左侧时右侧顶上来（保持"最多 2 张"）。 */
+/** 勾选/取消勾选：再点已选项即移除；最多选 MAX_COMPARE_TARGETS 张，按选择顺序保存。 */
 export function toggleCompareTarget(target: CompareTarget) {
-  const { left, right } = state.pair
-  if (sameTarget(left, target)) {
-    setState({ pair: { left: right, right: undefined } })
+  const index = state.targets.findIndex(item => sameTarget(item, target))
+  if (index >= 0) {
+    removeAt(index)
     return
   }
-  if (sameTarget(right, target)) {
-    setState({ pair: { left, right: undefined } })
-    return
-  }
-  if (!left) return setState({ pair: { left: target, right } })
-  setState({ pair: { left, right: target } })
+  const next = addCompareTarget(state.targets, target)
+  if (next === state.targets) return
+  setState({ targets: next, ...normalizeSelection(next.length, state.baseline, state.active) })
 }
 
-/** 当前已选数量（0–2）；模块级读取，供 push 之后立即判断是否已满。 */
+/** 追加一张图（来自生成页/矩阵网格「加入对比」）。 */
+export function pushCompareTarget(target: CompareTarget) {
+  const next = addCompareTarget(state.targets, target)
+  if (next === state.targets) return
+  setState({ targets: next, ...normalizeSelection(next.length, state.baseline, state.active) })
+}
+
+export function setCompareBaseline(index: number) {
+  setState(normalizeSelection(state.targets.length, index, state.active))
+}
+
+export function setCompareActive(index: number) {
+  if (index === state.baseline || index < 0 || index >= state.targets.length) return
+  setState({ active: index })
+}
+
+/** 当前已选数量（0–6）；模块级读取，供 push 之后立即判断。 */
 export function compareSelectedCount(): number {
-  return (state.pair.left ? 1 : 0) + (state.pair.right ? 1 : 0)
+  return state.targets.length
+}
+
+export function isPicked(jobId: string, filename: string): boolean {
+  return state.targets.some(target => target.jobId === jobId && target.filename === filename)
 }
 
 export function swapCompareSides() {
-  setState({ pair: { left: state.pair.right, right: state.pair.left } })
+  if (state.targets.length < 2) return
+  setState({ baseline: state.active, active: state.baseline })
 }
 
 export function clearComparePair() {
-  setState({ pair: {} })
+  setState({ targets: [], baseline: 0, active: 0 })
 }
 
 export function setCompareMode(mode: CompareMode) {
@@ -146,19 +208,27 @@ export function setCompareMode(mode: CompareMode) {
 }
 
 export function openCompare() {
-  if (!state.pair.left || !state.pair.right) return
+  if (state.targets.length < 2) return
   setState({ open: true })
+}
+
+/** 用一组选中图片直接打开对比（矩阵网格多选后调用）。 */
+export function openCompareWithTargets(targets: CompareTarget[]) {
+  let next: CompareTarget[] = []
+  for (const target of targets) next = addCompareTarget(next, target)
+  if (next.length < 2) return
+  setState({ targets: next, ...normalizeSelection(next.length, 0, 1), open: true })
 }
 
 /** 关闭对比视图同时清空已选：再次打开对比或从生成页「加入对比」都从头开始，不残留上次的选中。 */
 export function closeCompare() {
-  setState({ open: false, pair: {} })
+  setState({ open: false, targets: [], baseline: 0, active: 0 })
 }
 
 /** 从对比视图发起"用这组参数"：由 App 渲染的 GeneratePage 消费。 */
 export function requestReuse(patch: Partial<GeneratePayload>, modelKey: string, modelVariant: string, sourceJobId: string) {
   nonce += 1
-  setState({ pendingReuse: { patch, modelKey, modelVariant, sourceJobId, nonce }, open: false, pair: {} })
+  setState({ pendingReuse: { patch, modelKey, modelVariant, sourceJobId, nonce }, open: false, targets: [], baseline: 0, active: 0 })
 }
 
 export function consumeReuse(reuseNonce: number) {

@@ -1,10 +1,35 @@
 import { normalizeValue } from './normalize'
 import { VISIBLE_PARAM_SCHEMA } from './paramSchema'
-import type { DiffRow, DiffStatus, DiffSummary, ParamSnapshot, ParamSpec } from './types'
+import type { DiffRow, DiffStatus, DiffSummary, ParamGroup, ParamSnapshot, ParamSpec } from './types'
 
 export interface DiffResult {
   rows: DiffRow[]
   summary: DiffSummary
+}
+
+/** 多图并排对比的一行：每列一个值，differs 标记该列与基准列是否不同。 */
+export interface MultiDiffRow {
+  key: string
+  group: ParamGroup
+  labelKey: DiffRow['labelKey']
+  values: string[]
+  differs: boolean[]
+  status: DiffStatus
+  detailKey?: DiffRow['detailKey']
+}
+
+export interface MultiDiffResult {
+  rows: MultiDiffRow[]
+  summary: DiffSummary
+}
+
+interface ColumnValue {
+  display: string
+  compare: string | null
+  unset: boolean
+  invalid: boolean
+  missing: boolean
+  notApplicable: boolean
 }
 
 const EMPTY_SUMMARY: DiffSummary = { changed: 0, unsetValue: 0, notApplicable: 0, missing: 0, invalid: 0, same: 0 }
@@ -13,42 +38,50 @@ function has(list: string[] | undefined, key: string): boolean {
   return Array.isArray(list) && list.includes(key)
 }
 
-function sizeRow(left: ParamSnapshot, right: ParamSnapshot, spec: ParamSpec): DiffRow {
-  const fmt = (snap: ParamSnapshot) => `${snap.size.width}×${snap.size.height}`
-  const leftMissing = has(left.unknown, 'width') || has(left.unknown, 'height')
-  const rightMissing = has(right.unknown, 'width') || has(right.unknown, 'height')
-  const leftText = leftMissing ? '' : fmt(left)
-  const rightText = rightMissing ? '' : fmt(right)
-  const base: DiffRow = {
-    key: 'size',
-    group: spec.group,
-    labelKey: spec.labelKey,
-    left: leftText,
-    right: rightText,
-    status: leftMissing || rightMissing ? 'missing' : (leftText === rightText ? 'same' : 'changed'),
-  }
-  if (base.status === 'missing') {
-    base.detailKey = 'compareSideMissing'
-    base.detailSide = leftMissing ? 'left' : 'right'
-  }
-  return base
+function sizeColumn(snap: ParamSnapshot): ColumnValue {
+  const missing = has(snap.unknown, 'width') || has(snap.unknown, 'height')
+  const display = missing ? '' : `${snap.size.width}×${snap.size.height}`
+  return { display, compare: display, unset: false, invalid: false, missing, notApplicable: false }
 }
 
-function resolveStatus(spec: ParamSpec, left: ParamSnapshot, right: ParamSnapshot): DiffStatus | null {
-  const leftValue = normalizeValue(spec, (left.params as Record<string, unknown>)[spec.key])
-  const rightValue = normalizeValue(spec, (right.params as Record<string, unknown>)[spec.key])
+function valueColumn(spec: ParamSpec, snap: ParamSnapshot): ColumnValue {
+  const value = normalizeValue(spec, (snap.params as Record<string, unknown>)[spec.key])
+  const missing = has(snap.unknown, String(spec.key))
+  return {
+    display: missing || value.unset ? '' : value.display,
+    compare: value.compare,
+    unset: value.unset,
+    invalid: value.invalid,
+    missing,
+    notApplicable: has(snap.notApplicable, String(spec.key)),
+  }
+}
 
-  if (leftValue.invalid || rightValue.invalid) return 'invalid'
+function diffSpec(spec: ParamSpec, snapshots: ParamSnapshot[]): { cols: ColumnValue[]; status: DiffStatus; anySet: boolean } {
+  const cols = snapshots.map(snap => (spec.kind === 'size' ? sizeColumn(snap) : valueColumn(spec, snap)))
+  const anyInvalid = cols.some(col => col.invalid)
+  const anyMissing = cols.some(col => col.missing)
+  const anyUnset = cols.some(col => col.unset)
+  const anySet = cols.some(col => !col.unset && !col.missing && !col.invalid && !col.notApplicable)
+  let status: DiffStatus
+  if (anyInvalid) status = 'invalid'
+  else if (!applicable(spec, ...snapshots) || cols.some(col => col.notApplicable)) status = 'not-applicable'
+  else if (anyMissing) status = 'missing'
+  else if (!anySet) status = 'same'
+  else if (anyUnset) status = 'unset-value'
+  else status = cols.every(col => col.compare === cols[0].compare) ? 'same' : 'changed'
+  return { cols, status, anySet }
+}
 
-  // 模型能力表判定为不支持：即使数值不同也不应算作差异
-  if (has(left.notApplicable, spec.key) || has(right.notApplicable, spec.key)) return 'not-applicable'
-
-  // 未记录（v-router / 老 JSON）：missing ≠ changed，任一侧没记录就整行标 missing
-  if (has(left.unknown, spec.key) || has(right.unknown, spec.key)) return 'missing'
-
-  if (leftValue.unset && rightValue.unset) return 'same'
-  if (leftValue.unset !== rightValue.unset) return 'unset-value'
-  return leftValue.compare === rightValue.compare ? 'same' : 'changed'
+function addSummary(summary: DiffSummary, status: DiffStatus): void {
+  switch (status) {
+    case 'changed': summary.changed += 1; break
+    case 'unset-value': summary.unsetValue += 1; break
+    case 'not-applicable': summary.notApplicable += 1; break
+    case 'missing': summary.missing += 1; break
+    case 'invalid': summary.invalid += 1; break
+    default: summary.same += 1
+  }
 }
 
 /**
@@ -73,57 +106,28 @@ export function diffParams(left: ParamSnapshot, right: ParamSnapshot): DiffResul
   const summary: DiffSummary = { ...EMPTY_SUMMARY }
 
   for (const spec of VISIBLE_PARAM_SCHEMA) {
-    if (spec.kind === 'size') {
-      const row = sizeRow(left, right, spec)
-      rows.push(row)
-      summary[row.status === 'changed' ? 'changed' : 'same'] += 1
-      continue
-    }
-
-    const leftValue = normalizeValue(spec, (left.params as Record<string, unknown>)[spec.key])
-    const rightValue = normalizeValue(spec, (right.params as Record<string, unknown>)[spec.key])
-
-    let status = resolveStatus(spec, left, right)
-    if (!status) status = 'same'
-    if (!applicable(spec, left, right)) status = 'not-applicable'
-
+    const { cols, status, anySet } = diffSpec(spec, [left, right])
     const row: DiffRow = {
       key: String(spec.key),
       group: spec.group,
       labelKey: spec.labelKey,
-      left: leftValue.unset ? '' : leftValue.display,
-      right: rightValue.unset ? '' : rightValue.display,
+      left: cols[0].display,
+      right: cols[1].display,
       status,
     }
-
     if (status === 'invalid') {
       row.detailKey = 'compareInvalidValue'
-      row.detailSide = leftValue.invalid ? 'left' : 'right'
-    }
-    if (status === 'missing') {
-      // 没记录的一侧显示「—」，不能拿 Pydantic 默认值冒充真实值
-      if (has(left.unknown, String(spec.key))) row.left = ''
-      if (has(right.unknown, String(spec.key))) row.right = ''
+      row.detailSide = cols[0].invalid ? 'left' : 'right'
+    } else if (status === 'missing') {
       row.detailKey = 'compareSideMissing'
-      row.detailSide = has(left.unknown, String(spec.key)) ? 'left' : 'right'
-    }
-    if (status === 'not-applicable') {
+      row.detailSide = cols[0].missing ? 'left' : 'right'
+    } else if (status === 'not-applicable') {
       row.detailKey = 'compareSideNotApplicable'
-      row.detailSide = has(left.notApplicable, String(spec.key)) ? 'left' : 'right'
-    }
-    if (spec.kind === 'seed' && status === 'same' && leftValue.unset && rightValue.unset) {
+      row.detailSide = cols[0].notApplicable ? 'left' : 'right'
+    } else if (spec.kind === 'seed' && status === 'same' && !anySet) {
       row.detailKey = 'compareSeedRandom'
     }
-
-    switch (status) {
-      case 'changed': summary.changed += 1; break
-      case 'unset-value': summary.unsetValue += 1; break
-      case 'not-applicable': summary.notApplicable += 1; break
-      case 'missing': summary.missing += 1; break
-      case 'invalid': summary.invalid += 1; break
-      default: summary.same += 1
-    }
-
+    addSummary(summary, status)
     rows.push(row)
   }
 
@@ -131,6 +135,48 @@ export function diffParams(left: ParamSnapshot, right: ParamSnapshot): DiffResul
 }
 
 /** 只保留"有差异"的行（changed / unset-value / invalid），用于「只看差异」。 */
-export function isDiffRow(row: DiffRow): boolean {
+export function isDiffRow(row: { status: DiffStatus }): boolean {
   return row.status === 'changed' || row.status === 'unset-value' || row.status === 'invalid'
+}
+
+/**
+ * 多图并排对比：每张图一列，同时显示全部列的值。
+ * 行状态表示「所有列是否一致」；differs 表示每列相对基准列（baseline）是否不同，用于单元格高亮。
+ * 沿用 diffParams 的防误报规则（missing / 默认值折叠 / not-applicable / 数值精度）。
+ */
+export function diffParamsMulti(snapshots: ParamSnapshot[], baseline = 0): MultiDiffResult {
+  const rows: MultiDiffRow[] = []
+  const summary: DiffSummary = { ...EMPTY_SUMMARY }
+  if (snapshots.length === 0) return { rows, summary }
+  const candidate = Number.isFinite(baseline) ? Math.trunc(baseline) : 0
+  const baseIndex = Math.min(Math.max(0, candidate), snapshots.length - 1)
+
+  for (const spec of VISIBLE_PARAM_SCHEMA) {
+    const { cols, status, anySet } = diffSpec(spec, snapshots)
+    const base = cols[baseIndex]
+    const differs = cols.map((col, index) => {
+      if (index === baseIndex) return false
+      if (col.missing || col.notApplicable || col.invalid) return false
+      if (base.missing || base.notApplicable || base.invalid) return false
+      if (col.unset !== base.unset) return true
+      if (col.unset && base.unset) return false
+      return col.compare !== base.compare
+    })
+    const row: MultiDiffRow = {
+      key: String(spec.key),
+      group: spec.group,
+      labelKey: spec.labelKey,
+      values: cols.map(col => col.display),
+      differs,
+      status,
+    }
+    if (status === 'invalid') row.detailKey = 'compareInvalidValue'
+    else if (status === 'missing') row.detailKey = 'compareSideMissing'
+    else if (status === 'not-applicable') row.detailKey = 'compareSideNotApplicable'
+    else if (spec.kind === 'seed' && status === 'same' && !anySet) row.detailKey = 'compareSeedRandom'
+    addSummary(summary, status)
+    rows.push(row)
+  }
+
+  return { rows, summary }
 }

@@ -4,7 +4,7 @@ import { applyRuntimeDefaults, isPristineDefaultTemplate, resolveTemplateApply, 
 import { resolveReuse } from './reuseApply'
 import { initialPayload, SELECTED_MODEL_STORAGE_KEY } from '../../pages/GeneratePage'
 import { buildSnapshot, filterByCapabilities, reusePatch } from './buildSnapshot'
-import { diffParams } from './diffParams'
+import { diffParams, diffParamsMulti } from './diffParams'
 import { normalizeValue } from './normalize'
 import { PARAM_BY_KEY, PARAM_SCHEMA } from './paramSchema'
 import type { ParamSnapshot } from './types'
@@ -471,5 +471,62 @@ describe('模型切换重置与复用守卫', () => {
     expect(next).toMatchObject({
       model_key: 'sd15', model_variant: '', cfg_scale: 7, weight_type: 'q8_0', steps: 30, strength: 0.5,
     })
+  })
+})
+
+describe('diffParamsMulti：多图并排列', () => {
+  it('三张图：每张一列，行状态取全部列是否一致', () => {
+    const { rows, summary } = diffParamsMulti([
+      snap({ seed: 42, steps: 30 }),
+      snap({ seed: 42, steps: 30 }),
+      snap({ seed: 43, steps: 30 }),
+    ])
+    const seed = rows.find(row => row.key === 'seed')!
+    expect(seed.values).toEqual(['42', '42', '43'])
+    expect(seed.status).toBe('changed')
+    expect(seed.differs).toEqual([false, false, true])
+    expect(summary.changed).toBe(1)
+  })
+
+  it('切换基准列后，differs 跟着变', () => {
+    const snapshots = [snap({ seed: 42 }), snap({ seed: 42 }), snap({ seed: 43 })]
+    const row = diffParamsMulti(snapshots, 2).rows.find(item => item.key === 'seed')!
+    expect(row.values).toEqual(['42', '42', '43'])
+    expect(row.differs).toEqual([true, true, false])
+    expect(row.status).toBe('changed')
+  })
+
+  it('三张完全一致：状态 same，无列高亮', () => {
+    const { rows } = diffParamsMulti([snap(), snap(), snap()])
+    const seed = rows.find(row => row.key === 'seed')!
+    expect(seed.status).toBe('same')
+    expect(seed.differs).toEqual([false, false, false])
+  })
+
+  it('任一列缺字段：整行 missing，不判 changed', () => {
+    const { rows, summary } = diffParamsMulti([
+      snap({ steps: 30 }),
+      snap({ steps: 20 }, { unknown: ['steps'], source: 'v-router' }),
+      snap({ steps: 30 }),
+    ])
+    const steps = rows.find(row => row.key === 'steps')!
+    expect(steps.status).toBe('missing')
+    expect(steps.differs).toEqual([false, false, false])
+    expect(summary.changed).toBe(0)
+  })
+
+  it('非法基准下标回退到第一列，不崩溃', () => {
+    const row = diffParamsMulti([snap({ seed: 42 }), snap({ seed: 43 })], Number.NaN)
+      .rows.find(item => item.key === 'seed')!
+    expect(row.differs).toEqual([false, true])
+  })
+
+  it('不支持且非法的依赖字段在单对比和多图对比中状态一致', () => {
+    const left = snap({ hires: false, hires_scale: 'bad' as unknown as number })
+    const right = snap({ hires: false, hires_scale: 'bad' as unknown as number })
+    const two = diffParams(left, right).rows.find(row => row.key === 'hires_scale')
+    const multi = diffParamsMulti([left, right]).rows.find(row => row.key === 'hires_scale')
+    expect(two?.status).toBe('invalid')
+    expect(multi?.status).toBe('invalid')
   })
 })

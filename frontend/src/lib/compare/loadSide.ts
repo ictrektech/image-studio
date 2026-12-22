@@ -1,6 +1,6 @@
 import type { JobRecord, ModelInfo } from '../../api/client'
 import { buildSnapshot } from './buildSnapshot'
-import type { ComparePair, CompareTarget, ParamSnapshot } from './types'
+import type { CompareTarget, ParamSnapshot } from './types'
 
 /** 一侧的加载结果：missing（任务/输出已不在）与 error（接口失败）必须分开。 */
 export interface SideState {
@@ -46,14 +46,16 @@ export async function loadCompareSide(
   return { job, snapshot: buildSnapshot(job, models, target.filename), missing: false }
 }
 
-export async function loadCompareSides(
-  pair: ComparePair,
+/** 按选择顺序加载多张图；返回数组与 targets 下标一一对应。 */
+export async function loadCompareTargets(
+  targets: (CompareTarget | undefined)[],
   getJob: GetJob,
   models: ModelInfo[],
-): Promise<{ left: SideState; right: SideState }> {
-  const [left, right] = await Promise.all([
-    loadCompareSide(pair.left, getJob, models),
-    loadCompareSide(pair.right, getJob, models),
-  ])
-  return { left, right }
+): Promise<SideState[]> {
+  return Promise.all(targets.map(target => loadCompareSide(target, getJob, models)))
+}
+
+/** 任一张图加载失败就返回错误文案；调用方据此显示可重试错误态。 */
+export function compareLoadError(sides: SideState[]): string | undefined {
+  return sides.find(side => side.error)?.error
 }

@@ -47,11 +47,6 @@ export interface CompareTarget {
   filename: string
 }
 
-export interface ComparePair {
-  left?: CompareTarget
-  right?: CompareTarget
-}
-
 export type CompareMode = 'wipe' | 'side' | 'overlay'
 
 export type SeedKind = 'fixed' | 'random' | 'unknown'

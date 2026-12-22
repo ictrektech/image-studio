@@ -13,18 +13,17 @@ import { toast } from 'sonner'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
 import {
-  clearComparePair, openCompare, toggleCompareTarget, useCompareState,
+  clearComparePair, isPicked as isComparePicked, MAX_COMPARE_TARGETS, openCompare, toggleCompareTarget,
+  useCompareState,
 } from '../lib/compare/compareStore'
 
 export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   const [jobs, setJobs] = useState<JobSummary[]>([])
   // 对比选择模式：从标题行「对比」进入后，缩略图上才显示勾选框；进入前列表保持干净。
   const [selecting, setSelecting] = useState(false)
-  const { pair } = useCompareState()
-  const selectedCount = (pair.left ? 1 : 0) + (pair.right ? 1 : 0)
-  const isPicked = (jobId: string, filename: string) =>
-    (pair.left?.jobId === jobId && pair.left?.filename === filename)
-    || (pair.right?.jobId === jobId && pair.right?.filename === filename)
+  const { targets } = useCompareState()
+  const selectedCount = targets.length
+  const isPicked = (jobId: string, filename: string) => isComparePicked(jobId, filename)
 
   const load = async () => setJobs(await api.listJobsSummary())
   const { confirm, confirmElement } = useConfirm(t)
@@ -88,6 +87,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           <GitCompareArrows size={14} />
           <span className="font-medium">{t.compareSelected.replace('{n}', String(selectedCount))}</span>
           {selectedCount < 2 && <span className="text-muted-foreground">{t.comparePickMore}</span>}
+          {selectedCount >= MAX_COMPARE_TARGETS && <span className="text-muted-foreground">{t.compareMaxTargets}</span>}
           {selectedCount > 0 && (
             <Button variant="ghost" size="sm" className="ml-auto h-7 px-2 text-xs" onClick={clearComparePair}>
               <X size={14} />{t.compareClear}
@@ -124,6 +124,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
                     <Checkbox
                       className="size-3.5"
                       checked={picked}
+                      disabled={!picked && selectedCount >= MAX_COMPARE_TARGETS}
                       onCheckedChange={() => toggleCompareTarget({ jobId: job.job_id, filename: output })}
                       aria-label={`${t.compareAdd} ${job.job_id}`}
                     />

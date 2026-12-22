@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { JobRecord, ModelInfo } from '../../api/client'
 import { ApiError } from '../../api/client'
-import { isNotFoundError, loadCompareSide, loadCompareSides } from './loadSide'
+import { compareLoadError, isNotFoundError, loadCompareSide, loadCompareTargets } from './loadSide'
 
 const models: ModelInfo[] = [
   {
@@ -56,9 +56,18 @@ describe('loadCompareSide：loading / missing / error 三态不混用', () => {
   })
 
   it('未选择的一侧不算错误', async () => {
-    const sides = await loadCompareSides({ left: target }, async () => job, models)
-    expect(sides.left.snapshot?.jobId).toBe('job_1')
-    expect(sides.right).toEqual({ missing: false })
+    const sides = await loadCompareTargets([target, undefined], async () => job, models)
+    expect(sides[0].snapshot?.jobId).toBe('job_1')
+    expect(sides[1]).toEqual({ missing: false })
+  })
+
+  it('部分图片加载失败时返回第一条错误，供界面显示重试', async () => {
+    const sides = await loadCompareTargets([target, target], async () => job, models)
+    expect(compareLoadError(sides)).toBeUndefined()
+    expect(compareLoadError([
+      { missing: false, snapshot: sides[0].snapshot },
+      { missing: false, error: '500 Internal Server Error' },
+    ])).toBe('500 Internal Server Error')
   })
 })
 

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { cn } from 'cn'
 import { Checkbox } from '@/components/ui/checkbox'
+import { api } from '../../api/client'
 import { messages } from '../../i18n'
-import { isDiffRow } from '../../lib/compare/diffParams'
+import { diffParamsMulti, isDiffRow, type MultiDiffRow } from '../../lib/compare/diffParams'
 import { PARAM_GROUP_ORDER } from '../../lib/compare/paramSchema'
-import type { DiffRow, DiffStatus, DiffSummary, ParamGroup } from '../../lib/compare/types'
+import type { DiffStatus, ParamGroup, ParamSnapshot } from '../../lib/compare/types'
 
 type Dict = typeof messages['zh-CN']
 /** 只取文案类键（排除 status 这类对象值）。 */
@@ -40,8 +41,8 @@ const STATUS_RANK: Record<DiffStatus, number> = {
   'not-applicable': 5,
 }
 
-function cellText(row: DiffRow, side: 'left' | 'right', t: Dict): string {
-  const value = side === 'left' ? row.left : row.right
+function cellText(row: MultiDiffRow, index: number, t: Dict): string {
+  const value = row.values[index]
   if (value) return value
   if (row.status === 'unset-value') return t.compareDefaultValue
   if (row.status === 'missing' || row.status === 'not-applicable') return '—'
@@ -50,12 +51,20 @@ function cellText(row: DiffRow, side: 'left' | 'right', t: Dict): string {
 }
 
 /**
- * 参数并排差异表：按组折叠、「只看差异」、not-applicable 默认折叠、
- * 未记录显示「—」、空字符串显示「无」。颜色不是唯一信号：每行带状态徽标与 sr-only 文本。
+ * 多图参数并排表：每张选中图一列，同时显示全部列的值；基准列有标记，与基准不同的单元格高亮。
+ * 按组折叠、「只看差异」、not-applicable 默认折叠、未记录显示「—」、空字符串显示「无」。
+ * 颜色不是唯一信号：每行带状态徽标与 sr-only 文本。
  */
-export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; summary: DiffSummary; t: Dict }) {
+export default function ParamDiffTable({
+  snapshots, baseline = 0, t,
+}: {
+  snapshots: ParamSnapshot[]
+  baseline?: number
+  t: Dict
+}) {
   const [onlyDiff, setOnlyDiff] = useState(false)
   const [showNotApplicable, setShowNotApplicable] = useState(false)
+  const { rows, summary } = useMemo(() => diffParamsMulti(snapshots, baseline), [snapshots, baseline])
 
   const groups = useMemo(() => {
     const visible = rows.filter(row => {
@@ -72,6 +81,8 @@ export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; 
       }))
       .filter(entry => entry.rows.length > 0)
   }, [rows, onlyDiff, showNotApplicable])
+
+  const colSpan = snapshots.length + 2
 
   return (
     <div className="flex flex-col gap-2 lg:min-h-0">
@@ -96,22 +107,48 @@ export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; 
         <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">{t.compareNoDiff}</p>
       )}
 
-      {/* 窄屏：表格保留最小可读列宽，靠容器横向滚动，不把中文压成一字一行 */}
+      {/* 窄屏/多图：表格保留最小可读列宽，靠容器横向滚动，不把中文压成一字一行 */}
       <div className="overflow-x-auto rounded-lg border lg:min-h-0 lg:overflow-y-auto">
-        <table className="w-full min-w-[420px] caption-bottom text-xs">
+        <table className="w-full caption-bottom text-xs" style={{ minWidth: 160 + snapshots.length * 130 }}>
           <caption className="sr-only">{t.compareTitle}</caption>
           <thead className="sticky top-0 z-10 bg-secondary text-[11px] text-muted-foreground">
             <tr>
-              <th scope="col" className="w-[30%] px-2.5 py-2 text-left font-medium">{t.compareEffective}</th>
-              <th scope="col" className="w-[27%] px-2.5 py-2 text-left font-medium">{t.compareLeft}</th>
-              <th scope="col" className="w-[27%] px-2.5 py-2 text-left font-medium">{t.compareRight}</th>
+              <th scope="col" className="min-w-[120px] px-2.5 py-2 text-left font-medium">{t.compareEffective}</th>
+              {snapshots.map((snapshot, index) => {
+                const isBase = index === baseline
+                return (
+                  <th
+                    key={`${snapshot.jobId}/${snapshot.filename}`}
+                    scope="col"
+                    className={cn('min-w-[130px] px-2.5 py-2 text-left font-medium', isBase && 'text-foreground')}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <img
+                        src={api.outputUrl(snapshot.jobId, snapshot.filename)}
+                        alt=""
+                        className={cn('size-8 shrink-0 rounded object-cover', isBase && 'ring-2 ring-primary')}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-foreground" title={snapshot.modelLabel}>
+                          #{index + 1} {snapshot.modelLabel}
+                        </p>
+                        {isBase && (
+                          <span className="mt-0.5 inline-block rounded bg-primary px-1.5 py-px text-[10px] text-primary-foreground">
+                            {t.compareBaseline}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </th>
+                )
+              })}
               <th scope="col" className="px-2.5 py-2 text-left font-medium">{t.compareChanged}</th>
             </tr>
           </thead>
           {groups.map(({ group, rows: groupRows }) => (
             <tbody key={group}>
               <tr>
-                <th scope="colgroup" colSpan={4} className="bg-card px-2.5 py-1.5 text-left text-[11px] font-bold text-muted-foreground">
+                <th scope="colgroup" colSpan={colSpan} className="bg-card px-2.5 py-1.5 text-left text-[11px] font-bold text-muted-foreground">
                   {t[GROUP_LABEL[group]]}
                 </th>
               </tr>
@@ -124,8 +161,8 @@ export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; 
                     data-status={row.status}
                     className={cn(
                       'border-t align-top',
-                      changed && 'bg-amber-50/70 dark:bg-amber-500/10',
-                      row.status === 'unset-value' && 'bg-sky-50/50 dark:bg-sky-500/10',
+                      changed && 'bg-amber-50/40 dark:bg-amber-500/5',
+                      row.status === 'unset-value' && 'bg-sky-50/40 dark:bg-sky-500/10',
                       muted && 'text-muted-foreground',
                     )}
                   >
@@ -135,12 +172,22 @@ export default function ParamDiffTable({ rows, summary, t }: { rows: DiffRow[]; 
                         <span className="mt-0.5 block text-[10px] text-muted-foreground">{t[row.detailKey]}</span>
                       )}
                     </th>
-                    <td className="px-2.5 py-1.5">
-                      <span className="break-all">{cellText(row, 'left', t)}</span>
-                    </td>
-                    <td className="px-2.5 py-1.5">
-                      <span className="break-all">{cellText(row, 'right', t)}</span>
-                    </td>
+                    {row.values.map((_, index) => {
+                      const differs = row.differs[index]
+                      const isBase = index === baseline
+                      return (
+                        <td
+                          key={index}
+                          className={cn(
+                            'px-2.5 py-1.5',
+                            isBase && 'bg-primary/5',
+                            differs && 'bg-amber-100/70 font-medium text-foreground dark:bg-amber-500/20',
+                          )}
+                        >
+                          <span className="break-all">{cellText(row, index, t)}</span>
+                        </td>
+                      )
+                    })}
                     <td className="px-2.5 py-1.5">
                       <span
                         className={cn(

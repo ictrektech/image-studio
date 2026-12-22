@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, LayoutGrid, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Settings2, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, LayoutGrid, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -23,6 +23,7 @@ import { CheckRow, Field, FieldRow, IgnoredTag } from '@/components/app/field'
 import { Panel, PanelHeading, PanelTitle } from '@/components/app/panel'
 import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
+import TemplateDialog from '@/components/app/template-dialog'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
 import { applyRuntimeDefaults, isPristineDefaultTemplate, repairLegacyL4TDefaults, resolveTemplateApply, switchModelDefaults } from '../generationDefaults'
@@ -340,9 +341,10 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const [submitting, setSubmitting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [templates, setTemplates] = useState<TemplateInfo[]>([])
-  const [defaultTplId, setDefaultTplId] = useState('')
-  const [tplName, setTplName] = useState('')
-  const [tplDialog, setTplDialog] = useState<{ mode: 'create' } | { mode: 'rename'; tpl: TemplateInfo } | null>(null)
+  const [appliedTemplateId, setAppliedTemplateId] = useState('')
+  const [templateDialogOpen, setTemplateDialogOpen] = useState(false)
+  const [templateInitialId, setTemplateInitialId] = useState<string | null>(null)
+  const [templateCreatePayload, setTemplateCreatePayload] = useState<Partial<GeneratePayload> | null>(null)
   const appliedReuseNonce = useRef<number | null>(null)
   const appliedDefaultTpl = useRef(false)
   const [pendingDefaultTpl, setPendingDefaultTpl] = useState<TemplateInfo | null>(null)
@@ -435,13 +437,15 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     setPayload(applyRuntimeDefaults({ ...payload, model_key: first.base.key, model_variant: first.variantId }, first.active, first.active.runtime?.mode === 'video'))
   }, [imageModels, payload])
 
-  const applyTemplate = (tpl: TemplateInfo) => {
+  const applyTemplate = (tpl: TemplateInfo): boolean => {
     const result = resolveTemplateApply(payload, tpl.payload, imageModels)
     if (result.status !== 'applied') {
       if (result.explicit) toast.error(t.templateModelUnavailable)
-      return
+      return false
     }
     setPayload(result.payload)
+    setAppliedTemplateId(tpl.id)
+    return true
   }
 
   // 对比视图的「用这组参数」：pendingReuse → 跨模型过滤 → applyRuntimeDefaults → toast。
@@ -482,7 +486,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   useEffect(() => {
     api.listTemplates().then(data => {
       setTemplates(data.templates)
-      setDefaultTplId(data.default_template || '')
+      setAppliedTemplateId(data.default_template || '')
       // 首次使用（无本地选择记录）时应用平台默认模板；判定已在挂载早期冻结。
       const tpl = data.default_template ? data.templates.find(item => item.id === data.default_template) : null
       if (pristineRef.current && tpl) setPendingDefaultTpl(tpl)
@@ -510,28 +514,48 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingDefaultTpl, imageModels, payload.model_key, payload.model_variant])
 
-  const confirmTplDialog = async () => {    const name = tplName.trim()
-    if (!name || !tplDialog) return
+  const openCreateTemplate = () => {
+    setTemplateInitialId(null)
+    setTemplateCreatePayload({ ...payload })
+    setTemplateDialogOpen(true)
+  }
+
+  const createTemplate = async (name: string, description: string, tplPayload: Partial<GeneratePayload>) => {
     try {
-      if (tplDialog.mode === 'rename') {
-        const renamed = await api.renameTemplate(tplDialog.tpl.id, name)
-        setTemplates(ts => ts.map(x => (x.id === renamed.id ? renamed : x)))
-      } else {
-        const entry = await api.saveTemplate(name, payload)
-        setTemplates(ts => [entry, ...ts.filter(t => t.name !== entry.name)])
-      }
-      setTplDialog(null)
-    } catch {
+      const entry = await api.saveTemplate(name, tplPayload, description)
+      setTemplates(ts => [entry, ...ts.filter(t => t.name !== entry.name)])
+      setAppliedTemplateId(entry.id)
+      toast.success(t.templateSaved)
+      return entry
+    } catch (e) {
       toast.error(t.templateSaveFailed)
+      throw e
     }
   }
 
-  const removeTemplate = async (tpl: TemplateInfo) => {
-    if (!(await confirm(`${t.templateDeleteTitle}: ${tpl.name}?`))) return
+  const updateTemplate = async (id: string, patch: { name?: string; description?: string; payload?: Partial<GeneratePayload> }) => {
+    try {
+      const updated = await api.updateTemplate(id, patch)
+      setTemplates(ts => ts.map(item => (item.id === updated.id ? updated : item)))
+      toast.success(t.templateSaved)
+      return updated
+    } catch (e) {
+      toast.error(t.templateSaveFailed)
+      throw e
+    }
+  }
+
+  const removeTemplate = async (tpl: TemplateInfo): Promise<boolean> => {
+    if (!(await confirm(`${t.templateDeleteTitle}: ${tpl.name}?`))) return false
     try {
       await api.deleteTemplate(tpl.id)
       setTemplates(ts => ts.filter(t => t.id !== tpl.id))
-    } catch { /* 删除失败保持原列表 */ }
+      setAppliedTemplateId(current => (current === tpl.id ? '' : current))
+      return true
+    } catch {
+      // 删除失败保持原列表
+      return false
+    }
   }
 
   const switchModelEntry = (value: string) => {
@@ -785,63 +809,64 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
       <Panel className="px-2.5 py-1.5">
         <Collapsible open={qsOpen} onOpenChange={setQsOpen}>
         <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
-          {templates.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {templates.map(tpl => (
-              <DropdownMenu key={tpl.id}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs text-foreground transition-colors hover:border-indigo-300 hover:text-indigo-600',
-                      tpl.id === defaultTplId ? 'border-indigo-500 bg-accent text-accent-foreground' : 'border-border bg-secondary',
-                    )}
-                    title={tpl.description || tpl.name}
-                  >
-                    {tpl.name}
-                    <ChevronDown size={11} className="text-muted-foreground" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="min-w-36">
-                  <DropdownMenuItem onClick={() => applyTemplate(tpl)}>
-                    <Check size={14} />{t.templateApply}
+          {templates.length > 0 ? (
+          <div className="flex min-w-0 items-center gap-1">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  className="inline-flex h-7 max-w-[190px] items-center gap-1.5 rounded-full border border-indigo-200 bg-accent px-2.5 text-xs font-medium text-accent-foreground transition-colors hover:border-indigo-300"
+                  title={t.templateLabel}
+                >
+                  <Sparkles size={12} className="shrink-0 text-indigo-500" />
+                  <span className="truncate">
+                    {templates.find(tpl => tpl.id === appliedTemplateId)?.name ?? t.templateLabel}
+                  </span>
+                  <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-44">
+                {templates.map(tpl => (
+                  <DropdownMenuItem key={tpl.id} onClick={() => applyTemplate(tpl)}>
+                    <Check size={14} className={cn(tpl.id === appliedTemplateId ? 'opacity-100' : 'opacity-0')} />
+                    <span className="min-w-0 flex-1 truncate">{tpl.name}</span>
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => { setTplName(tpl.name); setTplDialog({ mode: 'rename', tpl }) }}>
-                    <Pencil size={14} />{t.templateRename}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => removeTemplate(tpl)}>
-                    <Trash2 size={14} />{t.templateDeleteTitle}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ))}
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={openCreateTemplate}>
+                  <Plus size={14} />{t.templateSave}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { setTemplateCreatePayload(null); setTemplateInitialId(null); setTemplateDialogOpen(true) }}>
+                  <Settings2 size={14} />{t.templateManage}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          ) : (
             <button
               className="inline-flex items-center gap-1 rounded-full border border-dashed border-border bg-secondary px-2.5 py-1 text-xs text-foreground hover:border-indigo-300 hover:text-indigo-600"
-              onClick={() => { setTplName(''); setTplDialog({ mode: 'create' }) }}
+              onClick={openCreateTemplate}
             >
               <Plus size={12} />{t.templateSave}
             </button>
-          </div>
           )}
-          <Dialog open={Boolean(tplDialog)} onOpenChange={open => !open && setTplDialog(null)}>
-            <DialogContent className="w-[min(380px,100%)] gap-4 rounded-xl p-5 sm:max-w-[380px]">
-              <DialogHeader>
-                <DialogTitle className="text-base">{tplDialog?.mode === 'rename' ? t.templateRename : t.templateSave}</DialogTitle>
-              </DialogHeader>
-              <Input
-                autoFocus
-                value={tplName}
-                placeholder={t.templateNameLabel}
-                onChange={e => setTplName(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') confirmTplDialog() }}
-              />
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setTplDialog(null)}>{t.dialogCancel}</Button>
-                <Button size="sm" disabled={!tplName.trim()} onClick={confirmTplDialog}>{t.dialogConfirm}</Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <TemplateDialog
+            open={templateDialogOpen}
+            templates={templates}
+            initialId={templateInitialId}
+            createPayload={templateCreatePayload}
+            modelOptions={imageModels.map(entry => ({ value: `${entry.base.key}::${entry.variantId}`, label: entry.label }))}
+            samplers={samplerOptions}
+            t={t}
+            onClose={() => { setTemplateDialogOpen(false); setTemplateCreatePayload(null) }}
+            onApply={applyTemplate}
+            onUpdate={updateTemplate}
+            onCreate={createTemplate}
+            onDelete={removeTemplate}
+            onSaveCurrent={openCreateTemplate}
+          />
           <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+            <Button variant="ghost" size="icon" className="size-7" onClick={onRefresh} title={t.refreshModels}><RefreshCw size={13} /></Button>
+            <Button variant="ghost" size="icon" className="size-7" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults}><RotateCcw size={13} /></Button>
             <span className={cn('rounded-full p-[3px]', dotColor.halo)}><span className={cn('block size-[7px] rounded-full', dotColor.dot)} /></span>
             <strong className="whitespace-nowrap text-[11px] text-foreground">{activeModel?.name || selectedModel?.name || (modelsError ? t.modelsLoadFailed : t.noModelsConfigured)}</strong>
             <span className="hidden sm:inline">{modelReady ? t.modelReady : modelDownloading ? `${t.modelDownloading} ${modelProgress}%` : modelUsable ? t.modelMissing : t.chooseModelHint}</span>
@@ -883,10 +908,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
             </Select>
           </CompactField>
           <CompactField label={t.seed}><Input type="number" title={t.randomSeedHint} className="h-7 w-20 px-1.5 text-xs" value={payload.seed} onChange={e => setPayload({ ...payload, seed: Number(e.target.value) })} /></CompactField>
-          <div className="flex gap-1">
-            <Button variant="outline" size="icon" className="size-7" onClick={onRefresh} title={t.refreshModels}><RefreshCw size={13} /></Button>
-            <Button variant="outline" size="icon" className="size-7" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults}><RotateCcw size={13} /></Button>
-          </div>
         </div>
         {modelPlacements.length > 0 && (
           <div className="mt-1.5">

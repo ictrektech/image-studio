@@ -329,10 +329,10 @@ function errorMessage(resp: Response, text: string): string {
 export const api = {
   about: () => request<AboutInfo>('/api/v1/about'),
   listTemplates: () => request<{ templates: TemplateInfo[]; default_template: string | null }>('/api/v1/templates'),
-  saveTemplate: (name: string, payload: Partial<GeneratePayload>) =>
-    request<TemplateInfo>('/api/v1/templates', { method: 'POST', body: JSON.stringify({ name, payload }) }),
-  renameTemplate: (id: string, name: string) =>
-    request<TemplateInfo>(`/api/v1/templates/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  saveTemplate: (name: string, payload: Partial<GeneratePayload>, description = '') =>
+    request<TemplateInfo>('/api/v1/templates', { method: 'POST', body: JSON.stringify({ name, payload, description }) }),
+  updateTemplate: (id: string, patch: { name?: string; description?: string; payload?: Partial<GeneratePayload> }) =>
+    request<TemplateInfo>(`/api/v1/templates/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteTemplate: (id: string) => request<{ ok: boolean }>(`/api/v1/templates/${id}`, { method: 'DELETE' }),
   me: () => request<SessionInfo>('/api/v1/me'),
   settings: () => request<UserSettings>('/api/v1/settings'),

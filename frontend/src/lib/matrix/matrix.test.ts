@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { GeneratePayload } from '../../api/client'
+import type { GeneratePayload, JobRecord } from '../../api/client'
 import {
   expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue, loadMatrixGroups, MATRIX_GROUP_STORAGE_KEY,
-  MATRIX_MAX_COMBOS, MatrixError, matrixCombos, matrixComboCount, parseValueTokens, sameAxes,
+  MATRIX_MAX_COMBOS, MatrixError, matrixCombos, matrixComboCount, matrixTemplatePayload, parseValueTokens, sameAxes,
   saveMatrixGroup, type MatrixAxes, type MatrixGroup,
 } from './matrix'
 
@@ -159,6 +159,27 @@ describe('sameAxes', () => {
     expect(sameAxes(left, { ...left, steps: [8] })).toBe(true)
     expect(sameAxes(left, { ...left, steps: [8, 12] })).toBe(false)
     expect(sameAxes(left, { ...left, seeds: [42, 43] })).toBe(false)
+  })
+})
+
+describe('matrix template payload', () => {
+  it('uses the selected job parameters and keeps batch_count at 1', () => {
+    const base = basePayload({ batch_count: 4, prompt: 'base prompt', steps: 10 })
+    const job = {
+      ...basePayload({
+        batch_count: 1, prompt: 'job prompt', negative_prompt: 'job negative',
+        model_key: 'sd2', model_variant: 'q8_0', steps: 20, cfg_scale: 5,
+        sampler: 'dpmpp_2m', seed: -1,
+      }),
+      job_id: 'job_1',
+    } as unknown as JobRecord
+    const payload = matrixTemplatePayload(base, job, {
+      prompt: 'fallback prompt', negativePrompt: 'fallback negative', resolvedSeed: 123,
+    })
+    expect(payload).toMatchObject({
+      prompt: 'job prompt', negative_prompt: 'job negative', model_key: 'sd2', model_variant: 'q8_0',
+      steps: 20, cfg_scale: 5, sampler: 'dpmpp_2m', seed: 123, batch_count: 1,
+    })
   })
 })
 

@@ -491,7 +491,13 @@ const zh = {
   matrixPreviewHint: '上方网格随参数实时变化；提交后显示每个组合的生成结果',
   matrixPendingCell: '待提交',
   matrixMissingJob: '任务不存在',
-  matrixAddCompare: '加入对比',
+  matrixSelectionActions: '选择操作',
+  matrixExitSelection: '退出选择',
+  matrixSelectImage: '选择图片',
+  matrixSaveTemplate: '保存参数模板',
+  matrixTemplateSaved: '已保存参数模板',
+  matrixTemplateSaveFailed: '保存参数模板失败',
+  matrixTemplateSingleOnly: '保存参数模板需选择 1 张图片',
 }
 
 const zhTW: typeof zh = {
@@ -984,7 +990,13 @@ const zhTW: typeof zh = {
   matrixPreviewHint: '上方網格隨參數即時變化；提交後顯示每個組合的生成結果',
   matrixPendingCell: '待提交',
   matrixMissingJob: '任務不存在',
-  matrixAddCompare: '加入對比',
+  matrixSelectionActions: '選擇操作',
+  matrixExitSelection: '退出選擇',
+  matrixSelectImage: '選擇圖片',
+  matrixSaveTemplate: '儲存參數範本',
+  matrixTemplateSaved: '已儲存參數範本',
+  matrixTemplateSaveFailed: '儲存參數範本失敗',
+  matrixTemplateSingleOnly: '儲存參數範本需選擇 1 張圖片',
 }
 
 const en: typeof zh = {
@@ -1477,7 +1489,13 @@ const en: typeof zh = {
   matrixPreviewHint: 'The grid above updates live as you change parameters; after submitting it shows each combination result',
   matrixPendingCell: 'Not submitted',
   matrixMissingJob: 'Job not found',
-  matrixAddCompare: 'Add to compare',
+  matrixSelectionActions: 'Selection actions',
+  matrixExitSelection: 'Exit selection',
+  matrixSelectImage: 'Select image',
+  matrixSaveTemplate: 'Save parameter template',
+  matrixTemplateSaved: 'Parameter template saved',
+  matrixTemplateSaveFailed: 'Failed to save parameter template',
+  matrixTemplateSingleOnly: 'Select 1 image to save a parameter template',
 }
 
 export const messages = { 'zh-CN': zh, 'zh-TW': zhTW, en }

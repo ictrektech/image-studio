@@ -1,4 +1,4 @@
-import type { GeneratePayload } from '../../api/client'
+import type { GeneratePayload, JobRecord } from '../../api/client'
 
 export const MATRIX_MAX_COMBOS = 24
 export const MATRIX_GROUP_STORAGE_KEY = 'image-studio.matrix.groups'
@@ -94,6 +94,34 @@ export function sameAxes(left: MatrixAxes, right: MatrixAxes): boolean {
 }
 
 /** 展开为任务 payload：每个组合带自己的 seed，batch_count 强制 1（否则后端按 seed + i 递增）。 */
+export interface MatrixTemplateFallback {
+  prompt: string
+  negativePrompt: string
+  resolvedSeed?: number | null
+}
+
+/** 用矩阵结果任务构造生成参数模板；矩阵任务固定 batch_count=1。 */
+export function matrixTemplatePayload(
+  base: GeneratePayload,
+  job: JobRecord,
+  fallback: MatrixTemplateFallback,
+): Partial<GeneratePayload> {
+  return {
+    ...base,
+    prompt: job.prompt || fallback.prompt,
+    negative_prompt: job.negative_prompt || fallback.negativePrompt,
+    model_key: job.model_key,
+    model_variant: job.model_variant,
+    width: job.width,
+    height: job.height,
+    steps: job.steps,
+    cfg_scale: job.cfg_scale,
+    sampler: job.sampler,
+    seed: fallback.resolvedSeed ?? job.seed,
+    batch_count: 1,
+  }
+}
+
 export function expandMatrixPayloads(base: GeneratePayload, axes: MatrixAxes): GeneratePayload[] {
   if (!axes.seeds.length || axes.seeds.some(seed => !Number.isInteger(seed) || seed < -1)) {
     throw new MatrixError('seed')

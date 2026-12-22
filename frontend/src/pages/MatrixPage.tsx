@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ChevronDown, GitCompareArrows } from 'lucide-react'
+import { ArrowLeft, Bookmark, ChevronDown, GitCompareArrows, SquareCheck, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { Panel, PanelTitle } from '@/components/app/panel'
+import { toast } from 'sonner'
 import { StatusBadge } from '@/components/app/status-badge'
 import { api, type GeneratePayload, type JobRecord, type ModelInfo } from '../api/client'
 import { messages } from '../i18n'
+import { MAX_COMPARE_TARGETS, openCompareWithTargets } from '../lib/compare/compareStore'
+import type { CompareTarget } from '../lib/compare/types'
 import {
   expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS, MatrixError,
-  matrixCombos, matrixComboCount, parseValueTokens, sameAxes, type MatrixAxes, type MatrixGroup,
+  matrixCombos, matrixComboCount, matrixTemplatePayload, parseValueTokens, sameAxes, type MatrixAxes, type MatrixGroup,
 } from '../lib/matrix/matrix'
 
 type Dict = typeof messages['zh-CN']
@@ -188,7 +192,7 @@ function NumberChips({ values, onChange, presets, placeholder, validate, t }: {
   )
 }
 
-export default function MatrixPage({ models, samplerOptions, payload, t, busy, groups, activeGroupId, onSelectGroup, onSubmit, onBack, jobs, allModels, onAddCompare }: {
+export default function MatrixPage({ models, samplerOptions, payload, t, busy, groups, activeGroupId, onSelectGroup, onSubmit, onBack, jobs, allModels }: {
   models: MatrixModelOption[]
   samplerOptions: string[]
   payload: GeneratePayload
@@ -201,7 +205,6 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
   onBack: () => void
   jobs: JobRecord[]
   allModels: ModelInfo[]
-  onAddCompare: (job: JobRecord, output: string) => void
 }) {
   const activeGroup = groups.find(item => item.id === activeGroupId) || groups[0]
   const [seeds, setSeeds] = useState<number[]>([])
@@ -214,6 +217,57 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
   const [promptText, setPromptText] = useState('')
   const [negativeText, setNegativeText] = useState('')
   const [error, setError] = useState('')
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<{ target: CompareTarget; template: Partial<GeneratePayload> }[]>([])
+  const [templateOpen, setTemplateOpen] = useState(false)
+  const [templateName, setTemplateName] = useState('')
+  const [templateSaving, setTemplateSaving] = useState(false)
+
+  const selectedCount = selected.length
+  const isSelected = (jobId: string, filename: string) => selected.some(
+    item => item.target.jobId === jobId && item.target.filename === filename,
+  )
+  const toggleSelected = (selection: { target: CompareTarget; template: Partial<GeneratePayload> }) => {
+    setSelected(previous => {
+      if (previous.some(item => item.target.jobId === selection.target.jobId
+        && item.target.filename === selection.target.filename)) {
+        return previous.filter(item => item.target.jobId !== selection.target.jobId
+          || item.target.filename !== selection.target.filename)
+      }
+      return previous.length >= MAX_COMPARE_TARGETS ? previous : [...previous, selection]
+    })
+  }
+  const toggleSelecting = () => {
+    if (selecting) setSelected([])
+    setSelecting(previous => !previous)
+  }
+  const compareSelected = () => {
+    if (selectedCount < 2) return
+    openCompareWithTargets(selected.map(item => item.target))
+    setSelected([])
+    setSelecting(false)
+  }
+  const openTemplateDialog = () => {
+    if (selectedCount !== 1) return
+    setTemplateName('')
+    setTemplateOpen(true)
+  }
+  const saveTemplate = async () => {
+    const name = templateName.trim()
+    if (!name || selectedCount !== 1 || templateSaving) return
+    setTemplateSaving(true)
+    try {
+      await api.saveTemplate(name, selected[0].template)
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('image-studio:templates-updated'))
+      toast.success(t.matrixTemplateSaved)
+      setTemplateOpen(false)
+      setTemplateName('')
+    } catch {
+      toast.error(t.matrixTemplateSaveFailed)
+    } finally {
+      setTemplateSaving(false)
+    }
+  }
 
   // 进入页面或切换分组时，用该分组的参数回填；没有分组时用生成页当前参数。
   useEffect(() => {
@@ -239,6 +293,8 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
       setNegativeText(payload.negative_prompt)
     }
     setError('')
+    setSelecting(false)
+    setSelected([])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeGroup?.id])
 
@@ -362,7 +418,67 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <PanelTitle className="text-xs">{t.matrixGridTitle}</PanelTitle>
           <span className="text-[11px] text-muted-foreground">{t.matrixPreviewHint}</span>
+          <Button
+            variant={selecting ? 'ghost' : 'outline'}
+            size="sm"
+            className="ml-auto h-7 px-2 text-xs"
+            onClick={toggleSelecting}
+          >
+            {selecting ? <X size={13} /> : <SquareCheck size={13} />}
+            {selecting ? t.matrixExitSelection : t.matrixSelectionActions}
+          </Button>
         </div>
+        <Dialog open={templateOpen} onOpenChange={open => !open && setTemplateOpen(false)}>
+          <DialogContent className="w-[min(380px,100%)] gap-4 rounded-xl p-5 sm:max-w-[380px]">
+            <DialogHeader>
+              <DialogTitle className="text-base">{t.matrixSaveTemplate}</DialogTitle>
+            </DialogHeader>
+            <Input
+              autoFocus
+              value={templateName}
+              placeholder={t.templateNameLabel}
+              onChange={event => setTemplateName(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter') void saveTemplate() }}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setTemplateOpen(false)}>{t.dialogCancel}</Button>
+              <Button size="sm" disabled={!templateName.trim() || templateSaving} onClick={() => void saveTemplate()}>
+                {t.dialogConfirm}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        {selecting && (
+          <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-secondary px-2.5 py-2 text-xs">
+            <SquareCheck size={14} />
+            <span className="font-medium">{t.compareSelected.replace('{n}', String(selectedCount))}</span>
+            {selectedCount < 2 && <span className="text-muted-foreground">{t.comparePickMore}</span>}
+            {selectedCount > 1 && <span className="text-muted-foreground">{t.matrixTemplateSingleOnly}</span>}
+            {selectedCount >= MAX_COMPARE_TARGETS && <span className="text-muted-foreground">{t.compareMaxTargets}</span>}
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              {selectedCount > 0 && (
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelected([])}>
+                  {t.compareClear}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                disabled={selectedCount !== 1}
+                onClick={openTemplateDialog}
+              >
+                <Bookmark size={13} />{t.matrixSaveTemplate}
+              </Button>
+              <Button size="sm" className="h-7 px-2 text-xs" disabled={selectedCount < 2} onClick={compareSelected}>
+                <GitCompareArrows size={13} />
+                {selectedCount >= 2
+                  ? t.compareStartSelected.replace('{n}', String(selectedCount))
+                  : t.compareStart}
+              </Button>
+            </div>
+          </div>
+        )}
         {overLimit ? (
           <p className="text-xs text-destructive">{t.matrixLimit.replace('{n}', String(count)).replace('{max}', String(MATRIX_MAX_COMBOS))}</p>
         ) : combos.length === 0 ? (
@@ -384,9 +500,24 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
               const cfgLabel = cfgUnsupportedRefs.has(combo.modelRef)
                 ? (job ? String(job.cfg_scale) : t.matrixCfgDefault)
                 : String(combo.cfg)
+              const selectable = !!(job && output)
+              const picked = selectable && isSelected(job.job_id, output)
+              const templatePayload: Partial<GeneratePayload> | null = job && output
+                ? matrixTemplatePayload(payload, job, {
+                  prompt: promptText,
+                  negativePrompt: negativeText,
+                  resolvedSeed: combo.seed < 0 && resolvedSeed != null ? resolvedSeed : null,
+                })
+                : null
               return (
-                <div key={`${combo.modelRef}:${combo.sampler}:${combo.steps}:${combo.cfg}:${combo.seed}:${index}`} className="flex flex-col gap-1.5 rounded-lg border bg-card p-1.5">
-                  <div className="flex aspect-square items-center justify-center overflow-hidden rounded-md border bg-secondary">
+                <div
+                  key={`${combo.modelRef}:${combo.sampler}:${combo.steps}:${combo.cfg}:${combo.seed}:${index}`}
+                  className={cn(
+                    'flex flex-col gap-1.5 rounded-lg border bg-card p-1.5',
+                    selecting && picked && 'border-primary bg-primary/5',
+                  )}
+                >
+                  <div className="relative flex aspect-square items-center justify-center overflow-hidden rounded-md border bg-secondary">
                     {output && job ? (
                       <img className="size-full object-contain" src={api.outputUrl(job.job_id, output)} alt="" />
                     ) : submitFailed ? (
@@ -403,16 +534,28 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
                         <span>#{index + 1}</span>
                       </div>
                     )}
+                    {selecting && selectable && (
+                      <label
+                        className="absolute left-1 top-1 grid size-5 cursor-pointer place-items-center rounded bg-white/90 shadow-sm dark:bg-slate-900/80"
+                        title={t.matrixSelectImage}
+                      >
+                        <Checkbox
+                          className="size-3.5"
+                          checked={picked}
+                          disabled={!picked && selectedCount >= MAX_COMPARE_TARGETS}
+                          onCheckedChange={() => templatePayload && toggleSelected({
+                            target: { jobId: job.job_id, filename: output },
+                            template: templatePayload,
+                          })}
+                          aria-label={`${t.matrixSelectImage} ${index + 1}`}
+                        />
+                      </label>
+                    )}
                   </div>
                   <div className="grid gap-0.5 text-[10px] leading-tight text-muted-foreground">
                     <span className="break-all font-medium text-foreground">{modelLabel(allModels, modelKey, modelVariant)}</span>
                     <span>{combo.sampler} · {combo.steps} steps · cfg {cfgLabel} · seed {seedLabel}</span>
                   </div>
-                  {job && output && (
-                    <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px]" onClick={() => onAddCompare(job, output)}>
-                      <GitCompareArrows size={12} />{t.matrixAddCompare}
-                    </Button>
-                  )}
                 </div>
               )
             })}

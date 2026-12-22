@@ -30,7 +30,7 @@ import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
 import { resolveReuse } from '../lib/compare/reuseApply'
 import {
-  compareSelectedCount, consumeReuse, openCompare, pushCompareTarget, useCompareState,
+  compareSelectedCount, consumeReuse, isPicked, MAX_COMPARE_TARGETS, openCompare, pushCompareTarget, useCompareState,
 } from '../lib/compare/compareStore'
 import MatrixPage from './MatrixPage'
 import { loadMatrixGroups, saveMatrixGroup, type MatrixAxes, type MatrixGroup } from '../lib/matrix/matrix'
@@ -347,11 +347,15 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compareState.pendingReuse, imageModels, modelsError])
 
-  // 图片操作条「加入对比」：已选满 2 张时直接打开对比视图。
+  // 图片操作条「加入对比」：累加到对比列表（最多 6 张），满额时提示。
   const addToCompare = (job: JobRecord, output: string) => {
+    if (isPicked(job.job_id, output)) return
+    if (compareSelectedCount() >= MAX_COMPARE_TARGETS) {
+      toast.error(t.compareMaxTargets)
+      return
+    }
     pushCompareTarget({ jobId: job.job_id, filename: output })
     toast.success(t.compareAdded)
-    if (compareSelectedCount() === 2) openCompare()
   }
 
   useEffect(() => {
@@ -631,7 +635,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
         onBack={() => setMatrixView(false)}
         jobs={jobs}
         allModels={models}
-        onAddCompare={addToCompare}
       />
     )
   }
@@ -809,6 +812,11 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
           </div>
           <span className="whitespace-nowrap text-[11px] text-muted-foreground max-lg:hidden">{jobs.length} {t.imageCount} · {t.sessionIsolationHint}</span>
           <div className="ml-auto flex items-center gap-1">
+            {compareState.targets.length >= 2 && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={openCompare}>
+                <GitCompareArrows size={14} />{t.compareStartSelected.replace('{n}', String(compareState.targets.length))}
+              </Button>
+            )}
             {matrixGroups.length > 0 && (
               <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setMatrixGroupId(matrixGroups[0].id); setMatrixView(true) }}>
                 <LayoutGrid size={14} />{t.matrixGridTitle}

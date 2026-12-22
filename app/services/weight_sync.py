@@ -197,11 +197,40 @@ async def _follow_verification(client: httpx.AsyncClient, transfer: str, total: 
         await asyncio.gather(completion, return_exceptions=True)
 
 
-async def _register(client: httpx.AsyncClient, path: str, transfer_id: str, manifest: WeightManifest) -> dict:
+class TargetNotReady(HTTPException):
+    def __init__(self, transfer_id: str, weight_source: str):
+        super().__init__(409, "BACKEND_EXECUTOR_TARGET_NOT_READY")
+        self.transfer_id = transfer_id
+        self.weight_source = weight_source
+
+
+async def _register(client: httpx.AsyncClient, path: str, transfer_id: str, model_id: str, weight_source: str) -> dict:
     registration = await deployment_request(
-        client, "POST", f"{path}/models", json={"model_id": manifest.model_id, "transfer_id": transfer_id},
+        client, "POST", f"{path}/models", json={"model_id": model_id, "transfer_id": transfer_id},
     )
-    return {**registration, "transfer_id": transfer_id, "weight_source": manifest.source}
+    return {**registration, "transfer_id": transfer_id, "weight_source": weight_source}
+
+
+async def _register_or_pending(
+    client: httpx.AsyncClient, path: str, transfer_id: str, model_id: str, weight_source: str,
+) -> dict:
+    try:
+        return await _register(client, path, transfer_id, model_id, weight_source)
+    except HTTPException as exc:
+        if exc.detail == "BACKEND_EXECUTOR_TARGET_NOT_READY":
+            raise TargetNotReady(transfer_id, weight_source) from None
+        raise
+
+
+async def register_prepared(deployment_id: str, model_id: str, transfer_id: str, weight_source: str) -> dict:
+    if not re.fullmatch(r"[0-9a-f]{32}", deployment_id):
+        raise HTTPException(422, "INVALID_BACKEND_DEPLOYMENT_ID")
+    if not re.fullmatch(r"[0-9a-f]{64}", transfer_id) or weight_source not in {"copy", "shared", "local"}:
+        raise HTTPException(422, "INVALID_WEIGHT_TRANSFER")
+    async with deployment_client() as client:
+        return await _register_or_pending(
+            client, f"backend-deployments/{deployment_id}", transfer_id, model_id, weight_source,
+        )
 
 
 def target_sources_ready(sources: list[dict], ready: dict[str, dict]) -> bool:
@@ -287,8 +316,7 @@ async def sync_weights(
                 raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE") from None
             if shared.model_id != model_id or shared.source != "shared":
                 raise HTTPException(503, "WEIGHT_SYNC_INVALID_RESPONSE")
-            result = await _prepare_shared(client, path, shared, progress)
-            return {**result, "weight_source": "local" if local else "shared"}
+            return await _prepare_shared(client, path, shared, progress, "local" if local else "shared")
 
         try:
             await assert_model_hub_ready(model_key, model_variant)
@@ -317,10 +345,13 @@ async def sync_weights(
             return await _copy_weights(client, stack, path, manifest, sources, total, progress)
 
 
-async def _prepare_shared(client: httpx.AsyncClient, path: str, shared: WeightManifest, progress: Progress | None) -> dict:
+async def _prepare_shared(
+    client: httpx.AsyncClient, path: str, shared: WeightManifest, progress: Progress | None,
+    weight_source: str = "shared",
+) -> dict:
     transfer_id, receipt = await _begin(client, path, shared)
     await _complete(client, path, transfer_id, shared, "verification" in receipt, progress)
-    return await _register(client, path, transfer_id, shared)
+    return await _register_or_pending(client, path, transfer_id, shared.model_id, weight_source)
 
 
 async def _copy_weights(
@@ -371,4 +402,4 @@ async def _copy_weights(
             if progress:
                 progress("copying", received, total)
     await _complete(client, path, transfer_id, manifest, "verification" in transfer, progress)
-    return await _register(client, path, transfer_id, manifest)
+    return await _register_or_pending(client, path, transfer_id, manifest.model_id, "copy")

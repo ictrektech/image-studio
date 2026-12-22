@@ -97,6 +97,8 @@ services:
       # 仅当上面覆盖为自签名 HTTPS 地址时才需要关；网关纯 HTTP 下无影响
       IMAGE_STUDIO_IMMICH_VERIFY_SSL: ${IMAGE_STUDIO_IMMICH_VERIFY_SSL:-true}
       IMAGE_STUDIO_IMMICH_AUTO_PROVISION: ${IMAGE_STUDIO_IMMICH_AUTO_PROVISION:-true}
+      # 远端计算后端需要的镜像目录（与生产后端一致），否则 /compute 直接返回空列表
+      IMAGE_STUDIO_BACKEND_IMAGES: ${IMAGE_STUDIO_BACKEND_IMAGES:-}
 
   # ---- 保真模式前端（仅 --profile web-dist 时启动；vite 模式不需要它）----
   frontend:

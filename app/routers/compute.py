@@ -22,7 +22,8 @@ from app.config import settings
 from app.services.scheduler import APPLICATION_PARAMETER_POLICY, RUNTIME_PARAMETER_FIELDS, _atomic, direct_remote_policy, valid_parameter_policy
 from app.services.models import get_model_def, list_model_defs
 from app.services.weight_sync import (
-    bundle_revision, deployment_client, deployment_request, sync_weights, target_models, target_sources_ready,
+    bundle_revision, deployment_client, deployment_request, register_prepared, sync_weights, target_models,
+    target_sources_ready,
 )
 from app.services.weight_transfers import MODEL_ID_PATTERN
 from app.worker import WORKER_MODE, WORKER_PROFILES
@@ -99,6 +100,13 @@ class DeployReceipt(BaseModel):
     state: DeploymentState
 
 
+class ComputeAgent(BaseModel):
+    node_id: str
+    state: str
+    last_error: str | None = None
+    source: Literal["auto", "manual"] | None = None
+
+
 class ComputeDeployment(DeployReceipt):
     target_kind: Literal["ssh", "cluster"]
     target_id: str
@@ -106,12 +114,13 @@ class ComputeDeployment(DeployReceipt):
     profile: str
     image: str
     last_error: str | None
+    compute_agent: ComputeAgent | None = None
 
 
 class Preparation(BaseModel):
     deployment_id: str
     model_id: str
-    state: Literal["transferring", "interrupted", "registered", "failed"]
+    state: Literal["transferring", "waiting_agent", "interrupted", "registered", "failed"]
     phase: Literal["source_check", "copying", "downloading", "target_check", "registering"] | None = Field(
         default=None, description="Current preparation step. Progress bytes are relative to this step. 当前准备阶段，字节进度按阶段计算。",
     )
@@ -281,7 +290,8 @@ async def compute_overview():
     names = _node_names(inventory)
     fields = ("id", "target_kind", "target_id", "profile", "image", "state", "last_error")
     deployments = [
-        {**{key: row.get(key) for key in fields}, "node_name": names.get((row["target_kind"], row["target_id"]))}
+        {**{key: row.get(key) for key in fields}, "node_name": names.get((row["target_kind"], row["target_id"])),
+         "compute_agent": row.get("compute_agent")}
         for row in result["items"] if row.get("app_id") == APP_ID and row.get("config", {}).get("mode") == WORKER_MODE
     ]
     visible = {row["id"] for row in deployments}
@@ -331,8 +341,13 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allo
             reported_bytes = received
 
     try:
-        result = await sync_weights(record["deployment_id"], model.model_key, model.model_variant, progress,
-                                    allow_target_download=allow_target_download)
+        if record.get("transfer_id") and record.get("weight_source"):
+            result = await register_prepared(
+                record["deployment_id"], record["model_id"], record["transfer_id"], record["weight_source"],
+            )
+        else:
+            result = await sync_weights(record["deployment_id"], model.model_key, model.model_variant, progress,
+                                        allow_target_download=allow_target_download)
         if (
             not isinstance(result.get("model_limits"), dict)
             or not isinstance(result.get("model_parameters"), dict)
@@ -346,8 +361,18 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allo
             model_parameters=result["model_parameters"], weight_source=result["weight_source"],
         )
         _atomic(path.with_suffix(".registered"), record)
+    except asyncio.CancelledError:
+        record.update(state="interrupted", phase=None, error="COMPUTE_PREPARATION_CANCELLED")
+        raise
     except HTTPException as exc:
-        record.update(state="failed", error=exc.detail)
+        if exc.detail == "BACKEND_EXECUTOR_TARGET_NOT_READY":
+            record.update(state="waiting_agent", phase=None, error=exc.detail)
+            transfer_id = getattr(exc, "transfer_id", None)
+            if isinstance(transfer_id, str):
+                record["transfer_id"] = transfer_id
+                record["weight_source"] = getattr(exc, "weight_source", record.get("weight_source"))
+        else:
+            record.update(state="failed", error=exc.detail)
     except (KeyError, ValueError, OSError):
         record.update(state="failed", error="COMPUTE_TRANSFER_FAILED")
     finally:
@@ -358,6 +383,8 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allo
             _pending.pop(key, None)
             if record["state"] == "failed":
                 _retry_after[key] = monotonic() + 120
+            elif record["state"] == "waiting_agent":
+                _retry_after[key] = monotonic() + 5
             else:
                 _retry_after.pop(key, None)
 
@@ -385,6 +412,12 @@ def _enqueue(deployment: dict, payload: PrepareModelRequest, *,
         return json.loads(path.read_text())
     if not automatic:
         path.with_suffix(".disabled").unlink(missing_ok=True)
+    previous = {}
+    try:
+        if path.exists():
+            previous = json.loads(path.read_text())
+    except (OSError, ValueError):
+        previous = {}
     record = {
         "deployment_id": deployment_id, "model_id": model_id, "state": "transferring",
         "phase": "source_check",
@@ -392,6 +425,14 @@ def _enqueue(deployment: dict, payload: PrepareModelRequest, *,
         "runtime_profile": deployment["config"]["profile"],
         "source_revision": source_revision,
     }
+    if previous.get("state") == "waiting_agent" and isinstance(previous.get("transfer_id"), str):
+        record.update(
+            phase="registering",
+            received_bytes=previous.get("received_bytes", 0),
+            total_bytes=previous.get("total_bytes", 0),
+            transfer_id=previous["transfer_id"],
+            weight_source=previous.get("weight_source"),
+        )
     _atomic(path, record)
     _pending[key] = asyncio.create_task(_prepare(path, record, payload, allow_target_download=not automatic))
     return record
@@ -402,9 +443,11 @@ async def _reconcile() -> None:
         data = await deployment_request(client, "GET", "backend-deployments")
         for deployment in data["items"]:
             key = deployment["id"]
+            agent = deployment.get("compute_agent")
             if (deployment.get("app_id") != APP_ID or deployment.get("config", {}).get("mode") != WORKER_MODE
                 or not deployment.get("endpoint") or deployment.get("weight_reconfiguring")
-                or key in _changing or any(deployment_id == key for deployment_id, _ in _pending)):
+                or key in _changing or any(deployment_id == key for deployment_id, _ in _pending)
+                or (isinstance(agent, dict) and agent.get("state") != "ready")):
                 continue
             path = f"backend-deployments/{key}"
             try:
@@ -434,12 +477,13 @@ def _schedule_model(deployment: dict, ready: dict[str, str], mode: str,
         return False
     try:
         record = json.loads(previous.read_text()) if previous.exists() else {}
+        current = json.loads(path.read_text()) if path.exists() else {}
         if mode == "local":
             sources = get_model_def(key, variant)["sources"]
             if not target_sources_ready(sources, models):
                 return False
             revision = repr([models[f"{spec['source']}://{spec['model_id']}"].get("version") for spec in sources])
-        elif mode == "nfs" or record:
+        elif mode == "nfs" or record or current.get("state") == "waiting_agent":
             revision = bundle_revision(key, variant)
         else:
             return False
@@ -510,15 +554,27 @@ async def remove_backend_model(
         _changing.discard(deployment_id)
 
 
+async def _cancel_preparations(deployment_id: str) -> None:
+    tasks = []
+    for key, task in list(_pending.items()):
+        if key[0] != deployment_id:
+            continue
+        _pending.pop(key, None)
+        task.cancel()
+        tasks.append(task)
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def _change_deployment(deployment_id: str, action: Literal["start", "stop", "remove"]):
     if not re.fullmatch(_DEPLOYMENT_ID, deployment_id):
         raise HTTPException(422, "INVALID_BACKEND_DEPLOYMENT_ID")
     if deployment_id in _changing:
         raise HTTPException(409, "COMPUTE_DEPLOYMENT_BUSY")
-    if action != "start" and any(candidate == deployment_id for candidate, _ in _pending):
-        raise HTTPException(409, "COMPUTE_MODEL_PREPARATION_ACTIVE")
     _changing.add(deployment_id)
     try:
+        if action != "start":
+            await _cancel_preparations(deployment_id)
         async with deployment_client() as client:
             await _worker_deployment(client, deployment_id)
             path = f"backend-deployments/{deployment_id}"

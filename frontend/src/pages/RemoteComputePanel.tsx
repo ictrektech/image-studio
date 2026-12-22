@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { api, type ComputeDeployment, type ComputeOverview, type ComputeTarget, type ModelInfo } from '../api/client'
+import { api, type ComputeAgent, type ComputeDeployment, type ComputeOverview, type ComputeTarget, type ModelInfo } from '../api/client'
 import { messages } from '../i18n'
 
 type Text = typeof messages['zh-CN']
@@ -14,6 +14,19 @@ type Text = typeof messages['zh-CN']
 const targetKey = (target: ComputeTarget) => `${target.kind}:${target.node_id}`
 const deploymentTarget = (row: ComputeDeployment) => `${row.target_kind}:${row.target_id}`
 const weightMiB = (bytes: number) => (bytes / 1048576).toFixed(1)
+
+function agentLabel(agent: ComputeAgent, t: Text): string {
+  if (agent.state === 'approved' && agent.last_error === 'WAITING_NODE_HEARTBEAT') return t.remoteComputeAgentHeartbeat
+  const labels: Record<string, string> = {
+    deploying: t.remoteComputeAgentDeploying,
+    waiting: t.remoteComputeAgentWaiting,
+    approved: t.remoteComputeAgentApproved,
+    ready: t.remoteComputeAgentReady,
+    failed: t.remoteComputeAgentFailed,
+    pending: t.remoteComputeAgentPending,
+  }
+  return labels[agent.state] || agent.state
+}
 
 function imageVersion(image: string): string {
   const tag = image.split('/').pop()?.split('@')[0].split(':')[1] || ''
@@ -151,6 +164,9 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span>{t.remoteComputeBackendLabel}{deployments.length > 1 && ` ${index + 1}`}{version && ` · ${t.remoteComputeImageVersion} ${version}`}</span>
                   <div className="flex flex-wrap items-center gap-2">
+                    {row.compute_agent && <Badge variant={row.compute_agent.state === 'failed' ? 'destructive' : row.compute_agent.state === 'ready' ? 'default' : 'secondary'}>
+                      {t.remoteComputeAgent} · {agentLabel(row.compute_agent, t)}
+                    </Badge>}
                     <Badge variant={row.last_error ? 'destructive' : running ? 'default' : 'secondary'}>
                       {row.last_error && row.state === 'running' ? t.remoteComputeStates.failed : t.remoteComputeStates[row.state]}
                     </Badge>
@@ -166,10 +182,16 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                 {row.last_error === 'BACKEND_IMAGE_PULL_FAILED' && (
                   <Alert><AlertDescription>{t.remoteComputeImagePullFailed}</AlertDescription></Alert>
                 )}
+                {row.compute_agent?.state === 'failed' && (
+                  <Alert><AlertDescription>
+                    {t.remoteComputeAgentFailed}{row.compute_agent.last_error && `: ${row.compute_agent.last_error}`}
+                  </AlertDescription></Alert>
+                )}
                 {preparations.map(item => {
                   const modelName = localModels.find(model => model.id === item.model_id)?.name || t.remoteComputeModelLabel
                   const percentage = item.total_bytes ? 100 * item.received_bytes / item.total_bytes : 0
                   const preparing = item.state === 'transferring'
+                  const waitingAgent = item.state === 'waiting_agent'
                   const showProgress = preparing && item.total_bytes > 0 && item.phase !== 'registering'
                   const status = preparing && item.phase ? t.remoteComputeStates[item.phase] : t.remoteComputeStates[item.state]
                   return <div key={item.model_id} className="grid gap-1 text-sm">
@@ -180,7 +202,7 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                         {showProgress && ` · ${weightMiB(item.received_bytes)} / ${weightMiB(item.total_bytes)} MiB · ${Math.floor(percentage)}%`}
                         {item.weight_source && ` · ${item.weight_source === 'local' ? t.remoteComputeLocalHub : item.weight_source === 'shared' ? t.remoteComputeShared : t.remoteComputeCopy}`}
                       </span>
-                      {running && !preparing && (
+                      {running && !preparing && !waitingAgent && (
                         <Button variant="outline" size="sm" className="text-destructive" disabled={!!busy}
                           onClick={() => setRemove({ id: row.id, node: name, model: { id: item.model_id, name: modelName } })}>
                           {t.remoteComputeDeleteModel}
@@ -188,7 +210,7 @@ export default function RemoteComputePanel({ models, t }: { models: ModelInfo[];
                       )}
                     </div>
                     {showProgress && <Progress value={percentage} aria-label={status} />}
-                    {item.error && item.state === 'failed' && <p className="text-xs text-destructive">
+                    {item.error && (item.state === 'failed' || waitingAgent) && <p className={waitingAgent ? 'text-xs text-muted-foreground' : 'text-xs text-destructive'}>
                       {item.error === 'BACKEND_EXECUTOR_TARGET_NOT_READY' ? t.remoteComputeTargetNotReady : item.error}
                     </p>}
                   </div>

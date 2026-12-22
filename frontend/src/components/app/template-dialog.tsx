@@ -395,26 +395,32 @@ export default function TemplateDialog({
         </DialogHeader>
 
         {detail ?? (
-          <div className="max-h-[60vh] space-y-1.5 overflow-y-auto">
+          <div className="-m-1 max-h-[60vh] space-y-1.5 overflow-y-auto p-1">
             {templates.length === 0 && (
               <p className="py-6 text-center text-xs text-muted-foreground">{t.templateEmpty}</p>
             )}
             {templates.map(tpl => (
-              <div key={tpl.id} className="flex items-center gap-2 rounded-md border px-2.5 py-2">
+              <div
+                key={tpl.id}
+                className="group relative flex items-center gap-2 rounded-md border bg-card px-2.5 py-2 transition-[transform,box-shadow,border-color,background-color] duration-150 hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-secondary/50 hover:shadow-[0_6px_18px_rgba(15,23,42,0.10)] focus-within:border-indigo-300 focus-within:shadow-[0_0_0_3px_rgba(99,102,241,0.15)]"
+              >
+                {/* 整行可点击进入详情；上方浮层按钮拦截点击，内部操作按钮盖在上层 */}
                 <button
                   type="button"
-                  className="min-w-0 flex-1 rounded text-left hover:opacity-80"
+                  className="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-none"
                   onClick={() => setSelectedId(tpl.id)}
-                >
+                  aria-label={tpl.name}
+                />
+                <div className="pointer-events-none min-w-0 flex-1">
                   <p className="truncate text-xs font-semibold">{tpl.name}</p>
                   <p className="truncate text-[11px] text-muted-foreground">
                     {summarize(tpl) || tpl.description || t.templateNotSet}
                   </p>
-                </button>
+                </div>
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 gap-1 px-2 text-xs"
+                  className="relative z-10 h-7 gap-1 px-2 text-xs group-hover:border-slate-400 group-hover:bg-background"
                   onClick={() => { if (onApply(tpl)) onClose() }}
                 >
                   <Check size={12} />{t.templateApply}
@@ -422,7 +428,7 @@ export default function TemplateDialog({
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="size-7 text-destructive"
+                  className="relative z-10 size-7 text-destructive"
                   onClick={() => { void handleDelete(tpl) }}
                   title={t.templateDeleteTitle}
                 >

@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Progress } from '@/components/ui/progress'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Textarea } from '@/components/ui/textarea'
@@ -62,6 +62,127 @@ const cacheOptions = ['', 'easycache', 'ucache', 'dbcache', 'taylorseer', 'cache
 
 // Radix Select 不允许空字符串 value，用哨兵表示「模型默认」。
 const EMPTY_OPTION = '__empty__'
+
+type Dict = typeof messages['zh-CN']
+
+interface ModelEntry {
+  base: ModelInfo
+  active: ModelInfo
+  variantId: string
+  label: string
+}
+
+/** 可搜索模型选择器：就绪模型优先、未就绪灰显；点未就绪项由父组件提示拉取。 */
+function ModelPicker({ value, remote, local, onPick, t }: {
+  value: string
+  remote: ModelEntry[]
+  local: ModelEntry[]
+  onPick: (entry: ModelEntry) => void
+  t: Dict
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const all = [...remote, ...local]
+  const current = all.find(entry => `${entry.base.key}::${entry.variantId}` === value)
+  const currentReady = current?.active.status === 'ready'
+
+  const filter = (entries: ModelEntry[]) => {
+    const q = query.trim().toLowerCase()
+    const matched = q
+      ? entries.filter(entry => `${entry.label} ${entry.active.family} ${entry.active.key}`.toLowerCase().includes(q))
+      : entries
+    // 就绪的排前面，未就绪的排后面（仍显示，供点击拉取）
+    return [...matched].sort((a, b) => Number(b.active.status === 'ready') - Number(a.active.status === 'ready'))
+  }
+  const remoteRows = filter(remote)
+  const localRows = filter(local)
+
+  const row = (entry: ModelEntry) => {
+    const status = entry.active.status
+    const ready = status === 'ready'
+    const selected = `${entry.base.key}::${entry.variantId}` === value
+    return (
+      <button
+        key={`${entry.base.key}::${entry.variantId}`}
+        type="button"
+        onClick={() => { setOpen(false); onPick(entry) }}
+        className={cn(
+          'flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-secondary',
+          !ready && 'text-muted-foreground',
+        )}
+        title={entry.label}
+      >
+        <span className="min-w-0 flex-1 truncate">{entry.label} · {entry.active.family}</span>
+        {status === 'downloading' ? (
+          <span className="flex shrink-0 items-center gap-1 text-[10px]">
+            <Spinner className="size-3" />{Math.round((entry.active.progress ?? 0) * 100)}%
+          </span>
+        ) : !ready ? (
+          <span className="flex shrink-0 items-center gap-1 text-[10px]">
+            <DownloadCloud size={12} />{t.modelMissing}
+          </span>
+        ) : null}
+        {selected && <Check size={13} className="shrink-0 text-primary" />}
+      </button>
+    )
+  }
+
+  return (
+    <Popover open={open} onOpenChange={next => { setOpen(next); if (!next) setQuery('') }}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex h-7 w-[210px] max-w-full items-center justify-between gap-1 rounded-md border border-input bg-transparent px-2 text-xs shadow-xs outline-none hover:bg-secondary focus-visible:border-ring"
+          title={current?.label}
+        >
+          <span className={cn('min-w-0 truncate', current && !currentReady && 'text-muted-foreground')}>
+            {current?.label || value.split('::')[0]}
+          </span>
+          <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[300px] p-0">
+        <div className="border-b p-1.5">
+          <Input
+            autoFocus
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder={t.modelSearchPlaceholder}
+            className="h-7 px-2 text-xs"
+          />
+        </div>
+        <div className="max-h-72 overflow-y-auto py-1">
+          {remoteRows.length > 0 && (
+            <div>
+              <p className="px-2 py-1 text-[10px] font-bold text-muted-foreground">{t.vRouterCloudModels}</p>
+              {remoteRows.map(row)}
+            </div>
+          )}
+          {localRows.length > 0 && (
+            <div>
+              {remoteRows.length > 0 && <div className="my-1 border-t" />}
+              <p className="px-2 py-1 text-[10px] font-bold text-muted-foreground">{t.localModels}</p>
+              {localRows.map(row)}
+            </div>
+          )}
+          {remoteRows.length === 0 && localRows.length === 0 && (
+            <p className="px-2 py-3 text-center text-xs text-muted-foreground">{t.modelSearchEmpty}</p>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** 紧凑字段：标签在左、控件在右，用于顶部参数条，省掉每行标签的垂直空间。 */
+function CompactField({ label, className, children }: { label: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
+      <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">{label}</span>
+      {children}
+    </div>
+  )
+}
 
 function ParamInput({ label, className, ...props }: React.ComponentProps<typeof Input> & { label: ReactNode }) {
   return (
@@ -424,6 +545,25 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     ))
   }
 
+  // 就绪/下载中直接切换；未就绪先确认再提交拉取任务
+  const pickModelEntry = async (entry: ModelEntry) => {
+    const status = entry.active.status
+    if (status === 'ready' || status === 'downloading') {
+      switchModelEntry(`${entry.base.key}::${entry.variantId}`)
+      return
+    }
+    const ok = await confirm(t.modelPullConfirmTitle.replace('{name}', entry.label), t.modelPullConfirmHint)
+    if (!ok) return
+    switchModelEntry(`${entry.base.key}::${entry.variantId}`)
+    try {
+      await api.pullModel(entry.base.key, false, entry.variantId)
+      toast.success(t.pullSubmitted)
+    } catch (e: any) {
+      toast.error(e?.message || t.modelPullFailed)
+    }
+    onRefresh()
+  }
+
   const resetCurrentModelDefaults = () => {
     setPayload(applyRuntimeDefaults({
       ...initialPayload,
@@ -642,7 +782,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-2.5 md:px-3">
       {confirmElement}
-      <Panel className="px-3 py-2">
+      <Panel className="px-2.5 py-1.5">
         <Collapsible open={qsOpen} onOpenChange={setQsOpen}>
         <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
           {templates.length > 0 && (
@@ -720,52 +860,39 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
           </div>
         </div>
         <CollapsibleContent>
-          <div className="mt-1.5 grid grid-cols-2 items-end gap-2 lg:[grid-template-columns:repeat(3,minmax(90px,1fr))] xl:[grid-template-columns:minmax(200px,1.5fr)_repeat(6,minmax(82px,0.8fr))_auto]">
-          <Field label={t.modelPanelTitle} labelClassName="mb-0.5 text-[10px]">
-            <Select value={`${payload.model_key}::${payload.model_variant}`} onValueChange={switchModelEntry}>
-              <SelectTrigger className="h-8 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent position="popper" className="max-h-72">
-                {remoteImageModels.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>{t.vRouterCloudModels}</SelectLabel>
-                    {remoteImageModels.map(entry => (
-                      <SelectItem key={`${entry.base.key}:${entry.variantId || 'default'}`} value={`${entry.base.key}::${entry.variantId}`}>{entry.label} · {entry.active.params || entry.active.family}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
-                {remoteImageModels.length > 0 && <SelectSeparator />}
-                <SelectGroup>
-                  <SelectLabel>{t.localModels}</SelectLabel>
-                  {localImageModels.map(entry => (
-                    <SelectItem key={`${entry.base.key}:${entry.variantId || 'default'}`} value={`${entry.base.key}::${entry.variantId}`}>{entry.label} · {entry.active.family}</SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label={t.width} labelClassName="mb-0.5 text-[10px]"><Input type="number" className="h-8 text-xs" value={payload.width} onChange={e => setPayload({ ...payload, width: Number(e.target.value) })} /></Field>
-          <Field label={t.height} labelClassName="mb-0.5 text-[10px]"><Input type="number" className="h-8 text-xs" value={payload.height} onChange={e => setPayload({ ...payload, height: Number(e.target.value) })} /></Field>
-          <Field label={t.steps} labelClassName="mb-0.5 text-[10px]"><Input type="number" className="h-8 text-xs" value={payload.steps} onChange={e => setPayload({ ...payload, steps: Number(e.target.value) })} /></Field>
-          <Field label={ig(t.cfgScale, !supportsParam('cfg_scale'))} labelClassName="mb-0.5 text-[10px]"><Input type="number" step="0.5" className="h-8 text-xs" value={payload.cfg_scale} disabled={!supportsParam('cfg_scale')} onChange={e => setPayload({ ...payload, cfg_scale: Number(e.target.value) })} /></Field>
-          <Field label={t.sampler} labelClassName="mb-0.5 text-[10px]">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <CompactField label={t.modelPanelTitle} className="min-w-0">
+            <ModelPicker
+              value={`${payload.model_key}::${payload.model_variant}`}
+              remote={remoteImageModels}
+              local={localImageModels}
+              onPick={pickModelEntry}
+              t={t}
+            />
+          </CompactField>
+          <CompactField label={t.width}><Input type="number" className="h-7 w-16 px-1.5 text-xs" value={payload.width} onChange={e => setPayload({ ...payload, width: Number(e.target.value) })} /></CompactField>
+          <CompactField label={t.height}><Input type="number" className="h-7 w-16 px-1.5 text-xs" value={payload.height} onChange={e => setPayload({ ...payload, height: Number(e.target.value) })} /></CompactField>
+          <CompactField label={t.steps}><Input type="number" className="h-7 w-14 px-1.5 text-xs" value={payload.steps} onChange={e => setPayload({ ...payload, steps: Number(e.target.value) })} /></CompactField>
+          <CompactField label={ig(t.cfgScale, !supportsParam('cfg_scale'))}><Input type="number" step="0.5" className="h-7 w-14 px-1.5 text-xs" value={payload.cfg_scale} disabled={!supportsParam('cfg_scale')} onChange={e => setPayload({ ...payload, cfg_scale: Number(e.target.value) })} /></CompactField>
+          <CompactField label={t.sampler}>
             <Select value={payload.sampler} onValueChange={value => setPayload({ ...payload, sampler: value })}>
-              <SelectTrigger className="h-8 w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger size="sm" className="h-7 w-[7.25rem] px-2 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent position="popper" className="max-h-72">
                 {samplerOptions.map(v => <SelectItem value={v} key={v}>{v}</SelectItem>)}
               </SelectContent>
             </Select>
-          </Field>
-          <Field label={t.seed} labelClassName="mb-0.5 text-[10px]"><Input type="number" title={t.randomSeedHint} className="h-8 text-xs" value={payload.seed} onChange={e => setPayload({ ...payload, seed: Number(e.target.value) })} /></Field>
-          <div className="flex gap-1 max-lg:col-span-2">
-            <Button variant="outline" size="icon" className="size-8" onClick={onRefresh} title={t.refreshModels}><RefreshCw size={15} /></Button>
-            <Button variant="outline" size="icon" className="size-8" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults}><RotateCcw size={15} /></Button>
+          </CompactField>
+          <CompactField label={t.seed}><Input type="number" title={t.randomSeedHint} className="h-7 w-20 px-1.5 text-xs" value={payload.seed} onChange={e => setPayload({ ...payload, seed: Number(e.target.value) })} /></CompactField>
+          <div className="flex gap-1">
+            <Button variant="outline" size="icon" className="size-7" onClick={onRefresh} title={t.refreshModels}><RefreshCw size={13} /></Button>
+            <Button variant="outline" size="icon" className="size-7" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults}><RotateCcw size={13} /></Button>
           </div>
         </div>
         {modelPlacements.length > 0 && (
-          <div className="mt-2">
-            <Field label={t.remoteComputePlacement} labelClassName="mb-0.5 text-[10px]">
+          <div className="mt-1.5">
+            <CompactField label={t.remoteComputePlacement}>
               <Select value={compute?.deployment_id || 'local'} onValueChange={value => setComputeId(value === 'local' ? '' : value)}>
-                <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                <SelectTrigger size="sm" className="h-7 min-w-[160px] px-2 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="local">{t.remoteComputeLocal}</SelectItem>
                   {modelPlacements.map((row, index) => (
@@ -775,7 +902,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                   ))}
                 </SelectContent>
               </Select>
-            </Field>
+            </CompactField>
           </div>
         )}
         </CollapsibleContent>

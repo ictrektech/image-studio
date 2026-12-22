@@ -60,10 +60,16 @@ class RemoteExecutionTests(_EnterContextCompat, unittest.IsolatedAsyncioTestCase
                 self.assertEqual(upstream.await_count, 1)
 
                 upstream.reset_mock()
-                with patch.dict(compute._pending, {(deployment, "sd-turbo"): object()}):
-                    blocked = await client.delete(route)
-                self.assertEqual(blocked.json(), {"detail": "COMPUTE_MODEL_PREPARATION_ACTIVE"})
-                upstream.assert_not_awaited()
+                pending = asyncio.create_task(asyncio.sleep(60))
+                with patch.dict(compute._pending, {(deployment, "sd-turbo"): pending}):
+                    upstream.side_effect = [worker, {"id": deployment, "state": "deleting"}]
+                    response = await client.delete(route)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(pending.cancelled())
+                self.assertNotIn((deployment, "sd-turbo"), compute._pending)
+                self.assertEqual([call.args[1:] for call in upstream.await_args_list], [
+                    ("GET", path), ("DELETE", path),
+                ])
 
     async def test_overview_names_deployed_nodes_and_keeps_undeployed_targets(self):
         inventory = {"items": [
@@ -78,6 +84,7 @@ class RemoteExecutionTests(_EnterContextCompat, unittest.IsolatedAsyncioTestCase
             "id": "a" * 32, "target_kind": "ssh", "target_id": "spark-a", "app_id": compute.APP_ID,
             "config": {"mode": compute.WORKER_MODE}, "profile": "dgx-spark", "image": image,
             "state": "running", "last_error": None,
+            "compute_agent": {"node_id": "compute-spark-a", "state": "ready", "last_error": None, "source": "auto"},
         }]}
         directory = self.enterContext(tempfile.TemporaryDirectory())
         with (
@@ -90,6 +97,9 @@ class RemoteExecutionTests(_EnterContextCompat, unittest.IsolatedAsyncioTestCase
             overview = await compute.compute_overview()
         self.assertEqual([target["name"] for target in overview["targets"]], ["Spark A", "Spark B"])
         self.assertEqual([(row["node_name"], row["state"]) for row in overview["deployments"]], [("Spark A", "running")])
+        self.assertEqual(overview["deployments"][0]["compute_agent"], {
+            "node_id": "compute-spark-a", "state": "ready", "last_error": None, "source": "auto",
+        })
 
     async def test_user_can_match_a_placement_to_the_scheduler_node(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())

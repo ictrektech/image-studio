@@ -65,6 +65,13 @@ export interface ComputeTarget {
   app_model_hub_nfs?: boolean
 }
 
+export interface ComputeAgent {
+  node_id: string
+  state: 'deploying' | 'waiting' | 'approved' | 'ready' | 'failed' | 'pending' | string
+  last_error: string | null
+  source?: 'auto' | 'manual' | null
+}
+
 export interface ComputeDeployment {
   id: string
   target_kind: ComputeTarget['kind']
@@ -74,12 +81,13 @@ export interface ComputeDeployment {
   image: string
   state: 'pending' | 'running' | 'failed' | 'stopping' | 'deleting' | 'stopped' | 'removed' | 'cleanup_failed'
   last_error: string | null
+  compute_agent?: ComputeAgent | null
 }
 
 export interface ComputePreparation {
   deployment_id: string
   model_id: string
-  state: 'transferring' | 'interrupted' | 'registered' | 'failed'
+  state: 'transferring' | 'waiting_agent' | 'interrupted' | 'registered' | 'failed'
   phase?: 'source_check' | 'copying' | 'downloading' | 'target_check' | 'registering' | null
   received_bytes: number
   total_bytes: number

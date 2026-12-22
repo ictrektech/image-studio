@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.routers import compute
+from app.services.weight_sync import TargetNotReady
 
 
 class ComputeTests(unittest.TestCase):
@@ -38,6 +39,100 @@ class ComputeTests(unittest.TestCase):
                 asyncio.run(compute._prepare(receipt, record, compute.PrepareModelRequest(model_key="sd-turbo"),
                                              allow_target_download=True))
             self.assertEqual(json.loads(receipt.read_text())["state"], "failed")
+
+    def test_target_not_ready_waits_and_keeps_verified_transfer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / "waiting.json"
+            record = {
+                "deployment_id": "a" * 32, "model_id": "sd-turbo", "state": "transferring",
+                "phase": "registering", "received_bytes": 10, "total_bytes": 10,
+            }
+            error = TargetNotReady("b" * 64, "shared")
+            with (
+                patch.object(compute, "sync_weights", new=AsyncMock(side_effect=error)),
+                patch.object(compute, "monotonic", return_value=10),
+            ):
+                asyncio.run(compute._prepare(receipt, record, compute.PrepareModelRequest(model_key="sd-turbo"),
+                                             allow_target_download=True))
+            saved = json.loads(receipt.read_text())
+            self.assertEqual(saved["state"], "waiting_agent")
+            self.assertEqual(saved["error"], "BACKEND_EXECUTOR_TARGET_NOT_READY")
+            self.assertEqual(saved["transfer_id"], "b" * 64)
+            self.assertEqual(saved["weight_source"], "shared")
+            self.assertIsNone(saved["phase"])
+
+    def test_cancelled_preparation_is_marked_interrupted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cancelled.json"
+            record = {
+                "deployment_id": "a" * 32, "model_id": "sd-turbo", "state": "transferring",
+                "phase": "target_check", "received_bytes": 0, "total_bytes": 1,
+            }
+            async def run():
+                started = asyncio.Event()
+                async def wait(deployment_id, model_key, variant, progress, **kwargs):
+                    started.set()
+                    await asyncio.Event().wait()
+                with patch.object(compute, "sync_weights", side_effect=wait):
+                    task = asyncio.create_task(compute._prepare(
+                        path, record, compute.PrepareModelRequest(model_key="sd-turbo"),
+                        allow_target_download=True,
+                    ))
+                    await started.wait()
+                    compute._pending[("a" * 32, "sd-turbo")] = task
+                    await compute._cancel_preparations("a" * 32)
+                self.assertTrue(task.cancelled())
+            asyncio.run(run())
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["state"], "interrupted")
+            self.assertEqual(saved["phase"], None)
+            self.assertEqual(saved["error"], "COMPUTE_PREPARATION_CANCELLED")
+            self.assertNotIn(("a" * 32, "sd-turbo"), compute._pending)
+
+    def test_reconcile_skips_deployment_when_compute_agent_not_ready(self):
+        deployment_id = "a" * 32
+        deployment = {
+            "id": deployment_id, "app_id": compute.APP_ID, "config": {"mode": compute.WORKER_MODE},
+            "endpoint": "http://worker.test", "weight_reconfiguring": False,
+            "compute_agent": {"node_id": "voice", "state": "failed", "last_error": "NODE_REVOKED"},
+        }
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(settings, "data_dir", Path(directory)),
+            patch.object(settings, "scheduler_url", "http://scheduler.test/api/v1"),
+            patch.object(settings, "scheduler_token", "fixture-service"),
+            patch.object(compute, "deployment_request", new=AsyncMock(
+                return_value={"items": [deployment]},
+            )) as upstream,
+        ):
+            asyncio.run(compute._reconcile())
+            upstream.assert_awaited_once_with(ANY, "GET", "backend-deployments")
+            preparations = Path(directory, "compute", "preparations")
+            self.assertEqual(list(preparations.glob("*.json")) if preparations.exists() else [], [])
+
+    def test_waiting_preparation_retries_registration_without_copying_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / "waiting.json"
+            record = {
+                "deployment_id": "a" * 32, "model_id": "sd-turbo", "state": "transferring",
+                "phase": "registering", "received_bytes": 10, "total_bytes": 10,
+                "transfer_id": "c" * 64, "weight_source": "local",
+            }
+            result = {
+                "executor_id": "executor", "node_id": "node", "transfer_id": "c" * 64,
+                "weight_source": "local", "model_limits": {}, "model_parameters": {"policy": "direct"},
+            }
+            with (
+                patch.object(compute, "register_prepared", new=AsyncMock(return_value=result)) as register,
+                patch.object(compute, "sync_weights", new=AsyncMock()) as sync,
+            ):
+                asyncio.run(compute._prepare(receipt, record, compute.PrepareModelRequest(model_key="sd-turbo"),
+                                             allow_target_download=True))
+            register.assert_awaited_once_with("a" * 32, "sd-turbo", "c" * 64, "local")
+            sync.assert_not_awaited()
+            saved = json.loads(receipt.read_text())
+            self.assertEqual(saved["state"], "registered")
+            self.assertEqual(saved["executor_id"], "executor")
 
     def test_delete_remote_model_clears_receipts_only_after_scheduler_confirms(self):
         app = FastAPI()

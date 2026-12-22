@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, LayoutGrid, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -32,6 +32,8 @@ import { resolveReuse } from '../lib/compare/reuseApply'
 import {
   compareSelectedCount, consumeReuse, openCompare, pushCompareTarget, useCompareState,
 } from '../lib/compare/compareStore'
+import MatrixPage from './MatrixPage'
+import { loadMatrixGroups, saveMatrixGroup, type MatrixAxes, type MatrixGroup } from '../lib/matrix/matrix'
 
 function formatSize(bytes?: number) {
   if (!bytes) return '-'
@@ -232,6 +234,10 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const [qsOpen, setQsOpen] = useState(true)
   const [negOpen, setNegOpen] = useState(false)
   const [playingUrl, setPlayingUrl] = useState('')
+  const [matrixView, setMatrixView] = useState(false)
+  const [matrixBusy, setMatrixBusy] = useState(false)
+  const [matrixGroupId, setMatrixGroupId] = useState('')
+  const [matrixGroups, setMatrixGroups] = useState<MatrixGroup[]>(() => loadMatrixGroups(typeof window === 'undefined' ? null : window.localStorage))
   const messagesRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const { confirm, confirmElement } = useConfirm(t)
@@ -496,6 +502,48 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     }
   }
 
+  const submitMatrix = async (payloads: GeneratePayload[], axes: MatrixAxes) => {
+    setMatrixBusy(true)
+    const jobIds: string[] = []
+    let failure = ''
+    try {
+      for (const item of payloads) {
+        const itemModelId = item.model_variant ? `${item.model_key}@${item.model_variant}` : item.model_key
+        const placement = compute && compute.model_id === itemModelId ? compute : undefined
+        try {
+          const job = await api.generate({ ...item, ...placement?.runtime_parameters, compute_deployment_id: placement?.deployment_id || '' })
+          jobIds.push(job.job_id)
+        } catch (e: any) {
+          failure = e?.message || t.submitFailed
+          jobIds.push('')
+        }
+      }
+    } finally {
+      setMatrixBusy(false)
+    }
+    const submitted = jobIds.filter(Boolean).length
+    if (submitted) {
+      const group: MatrixGroup = {
+        id: `matrix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        createdAt: new Date().toISOString(),
+        prompt: payloads[0]?.prompt ?? payload.prompt,
+        negative_prompt: payloads[0]?.negative_prompt ?? payload.negative_prompt,
+        width: payloads[0]?.width ?? payload.width,
+        height: payloads[0]?.height ?? payload.height,
+        axes,
+        jobIds,
+      }
+      setMatrixGroups(saveMatrixGroup(typeof window === 'undefined' ? null : window.localStorage, group))
+      setMatrixGroupId(group.id)
+      await loadJobs().catch(() => undefined)
+    }
+    if (failure) {
+      toast.error(submitted ? t.matrixPartial.replace('{n}', String(submitted)) : failure, submitted ? { description: failure } : undefined)
+    } else {
+      toast.success(t.matrixSubmitted.replace('{n}', String(submitted)))
+    }
+  }
+
   const reuseOutput = (job: JobRecord, output: string) => {
     setPayload({
       ...payload,
@@ -567,6 +615,26 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     : modelDownloading
       ? { dot: 'bg-sky-500', halo: 'bg-sky-100' }
       : { dot: 'bg-red-500', halo: 'bg-red-100' }
+
+  if (matrixView) {
+    return (
+      <MatrixPage
+        models={imageModels.map(entry => ({ ref: `${entry.base.key}::${entry.variantId}`, label: entry.label }))}
+        samplerOptions={samplerOptions}
+        payload={payload}
+        t={t}
+        busy={matrixBusy}
+        groups={matrixGroups}
+        activeGroupId={matrixGroupId}
+        onSelectGroup={setMatrixGroupId}
+        onSubmit={submitMatrix}
+        onBack={() => setMatrixView(false)}
+        jobs={jobs}
+        allModels={models}
+        onAddCompare={addToCompare}
+      />
+    )
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-2.5 md:px-3">
@@ -740,7 +808,14 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
             {session && !session.authenticated && <span className="rounded-full bg-orange-100 px-1.5 py-px text-[10px] font-bold text-orange-900">{t.anonymousSession}</span>}
           </div>
           <span className="whitespace-nowrap text-[11px] text-muted-foreground max-lg:hidden">{jobs.length} {t.imageCount} · {t.sessionIsolationHint}</span>
-          <Button variant="ghost" size="icon" className="ml-auto size-7 shrink-0" onClick={() => { loadJobs().catch(() => undefined); loadInputs() }} title={t.refreshModels}><RefreshCw size={14} /></Button>
+          <div className="ml-auto flex items-center gap-1">
+            {matrixGroups.length > 0 && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setMatrixGroupId(matrixGroups[0].id); setMatrixView(true) }}>
+                <LayoutGrid size={14} />{t.matrixGridTitle}
+              </Button>
+            )}
+            <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={() => { loadJobs().catch(() => undefined); loadInputs() }} title={t.refreshModels}><RefreshCw size={14} /></Button>
+          </div>
         </div>
 
         <ScrollArea className="min-h-0 flex-1 bg-background" ref={messagesRef}>
@@ -906,8 +981,11 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                     <ChevronDown size={12} className={cn('transition-transform', negOpen && 'rotate-180')} />
                   </Button>
                 </CollapsibleTrigger>
+                <Button variant="outline" size="sm" className="ml-auto h-8 text-xs" disabled={!modelReady || !modelUsable} onClick={() => setMatrixView(true)}>
+                  <LayoutGrid size={14} />{t.matrixTitle}
+                </Button>
                 <Button
-                  className="ml-auto h-8 text-xs shadow-[0_8px_20px_rgba(7,137,154,0.18)]"
+                  className="h-8 text-xs shadow-[0_8px_20px_rgba(7,137,154,0.18)]"
                   disabled={submitting || !modelReady || !modelUsable}
                   onClick={submit}
                 >

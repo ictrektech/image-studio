@@ -54,7 +54,7 @@ def build_openapi(app) -> dict:
     responses = {
         "about": obj({"app_id": S, "app_version": S, "profile": S, "data_dir": S, "modelhub_root": S, "model_hub_api_url": S, "sd_cpp_bin": S, "max_concurrency": I}),
         "templates_list": obj({"templates": array(reference("TemplateRecord")), "default_template": {"type": ["string", "null"]}}),
-        "templates_create": reference("TemplateRecord"), "templates_rename": reference("TemplateRecord"), "templates_delete": obj({"ok": B}),
+        "templates_create": reference("TemplateRecord"), "templates_update": reference("TemplateRecord"), "templates_delete": obj({"ok": B}),
         "me": obj({"user_key": S, "authenticated": {"type": "boolean", "description": "Indicates token presence, not proof that the token was verified."}}),
         "settings": obj({"language": {"type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en"]}}),
         "update_settings": obj({"language": {"type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en"]}}),
@@ -85,8 +85,8 @@ def build_openapi(app) -> dict:
         "health": obj({"status": S, "app": S, "version": S}),
     }
     request_fields = {
-        "templates_create": obj({"name": S, "payload": {"type": "object", "minProperties": 1, "description": "Allowed keys: model_key, model_variant, width, height, steps, cfg_scale, sampler, vae_tiling, vae_tile_size, negative_prompt."}}, ["payload"]),
-        "templates_rename": obj({"name": S}, []),
+        "templates_create": obj({"name": S, "description": S, "payload": {"type": "object", "minProperties": 1, "description": "Allowed keys: model_key, model_variant, width, height, steps, cfg_scale, sampler, vae_tiling, vae_tile_size, negative_prompt."}}, ["payload"]),
+        "templates_update": obj({"name": S, "description": S, "payload": {"type": "object", "description": "Replaces the template payload; limited to the template whitelist."}}, []),
         "update_settings": obj({"language": {"type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en"]}}, []),
         "photocraft_handoff": obj({"filename": S}, ["filename"]),
         "execute": obj({"fence": I, "parameters": obj({"user_key": S, "job_id": S}), "lease_seconds": I, "preempted": B}, ["fence", "parameters"]),

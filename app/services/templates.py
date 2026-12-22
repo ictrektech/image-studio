@@ -107,13 +107,13 @@ def list_templates() -> list[dict[str, Any]]:
     return _load_user_templates()
 
 
-def save_template(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+def save_template(name: str, payload: dict[str, Any], description: str = "") -> dict[str, Any]:
     """把当前生成参数保存为模板，只保留白名单字段，同名即覆盖。"""
     name = (name or "").strip() or "未命名模板"
     entry = {
         "id": uuid.uuid4().hex[:12],
         "name": name,
-        "description": "",
+        "description": str(description or ""),
         "schema_version": TEMPLATE_SCHEMA_VERSION,
         "payload": _filter_payload(payload, TEMPLATE_FIELDS),
     }
@@ -123,11 +123,23 @@ def save_template(name: str, payload: dict[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def rename_template(template_id: str, name: str) -> dict[str, Any] | None:
+def update_template(
+    template_id: str,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """修改模板名称、说明或参数；payload 按白名单字段整体替换，未提交的字段会被删除。"""
     templates = _load_user_templates()
     for t in templates:
         if t.get("id") == template_id:
-            t["name"] = (name or "").strip() or t["name"]
+            if name is not None:
+                t["name"] = (name or "").strip() or t["name"]
+            if description is not None:
+                t["description"] = str(description)
+            if isinstance(payload, dict):
+                t["payload"] = _filter_payload(payload, TEMPLATE_FIELDS)
             _save_user_templates(templates)
             return t
     return None

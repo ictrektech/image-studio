@@ -240,6 +240,33 @@ class TemplateP1Tests(unittest.TestCase):
             self.assertEqual(new["payload"]["scheduler"], "karras")
             self.assertEqual(new["payload"]["seed"], 9)
 
+    def test_update_template_merges_payload_and_edits_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(settings, "data_dir", Path(tmp)):
+            saved = templates.save_template("tpl", {
+                "model_key": "sd15", "steps": 10, "seed": 42, "scheduler": "karras",
+            })
+            updated = templates.update_template(
+                saved["id"],
+                name="新名字",
+                description="说明",
+                payload={"steps": 20, "sampler": "euler_a", "init_job_id": "blocked"},
+            )
+            self.assertIsNotNone(updated)
+            self.assertEqual(updated["name"], "新名字")
+            self.assertEqual(updated["description"], "说明")
+            # payload 整体替换：提交的保留，未提交的删除，被排除字段忽略
+            self.assertEqual(set(updated["payload"]), {"steps", "sampler"})
+            self.assertEqual(updated["payload"]["steps"], 20)
+            self.assertEqual(updated["payload"]["sampler"], "euler_a")
+            # 不提交 payload 时只改元数据，参数保持不变
+            renamed = templates.update_template(saved["id"], name="再改名")
+            self.assertEqual(renamed["payload"], updated["payload"])
+            # 落盘后再次读取结果一致
+            listed = templates.list_templates()
+            self.assertEqual(listed[0]["name"], "再改名")
+            self.assertEqual(listed[0]["payload"]["steps"], 20)
+            self.assertIsNone(templates.update_template("missing", name="x"))
+
 
 if __name__ == "__main__":
     unittest.main()

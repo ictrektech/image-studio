@@ -23,7 +23,7 @@ from app.services.immich import (
 )
 from app.services.models import get_model, get_model_def, list_model_defs_with_hub_state, model_info, pull_model, stop_model, sync_model_hub
 from app.services.v_router import model_capability_spec, registration_payload, v_router_connection_status
-from app.services.templates import delete_template, default_template_id, list_templates, rename_template, save_template
+from app.services.templates import delete_template, default_template_id, list_templates, save_template, update_template
 from app.services.session import bearer_token, current_user_key, scheduler_key_owner
 from app.services.storage import (
     delete_input,
@@ -66,15 +66,23 @@ async def templates_create(payload: dict):
     body = payload.get("payload")
     if not isinstance(body, dict) or not body:
         raise HTTPException(status_code=422, detail="payload 不能为空")
-    return save_template(name, body)
+    return save_template(name, body, str(payload.get("description") or ""))
 
 
 @router.patch("/templates/{template_id}")
-async def templates_rename(template_id: str, payload: dict):
-    renamed = rename_template(template_id, str(payload.get("name") or ""))
-    if not renamed:
+async def templates_update(template_id: str, payload: dict):
+    body = payload.get("payload")
+    if body is not None and not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="payload 必须是对象")
+    updated = update_template(
+        template_id,
+        name=payload.get("name") if "name" in payload else None,
+        description=payload.get("description") if "description" in payload else None,
+        payload=body,
+    )
+    if not updated:
         raise HTTPException(status_code=404, detail="模板不存在")
-    return renamed
+    return updated
 
 
 @router.delete("/templates/{template_id}")

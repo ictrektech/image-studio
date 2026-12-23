@@ -527,3 +527,9 @@ POST /api/v1/scheduler/binding 保留并跳过空白或损坏的历史任务记�
 Check variants in Image Studio or GET /api/v1/models. Readiness requires the named primary weight under current and all required components to be nonempty. Q4 and Q8 are distinct. If POST /api/v1/generate returns 409 for missing local weights, install the requested files and retry.
 
 POST /api/v1/scheduler/binding skips empty or corrupt historical job records without deleting them. Accepted active jobs still block rebinding (409). Retry after completion.
+
+### VAI build notifications
+
+GitHub Actions reports completed builds to the VAI Feishu group using repository secrets `FEISHU_APP_ID`, `FEISHU_APP_SECRET` and `VAI_FEISHU_CHAT_ID`. Failures include job and step details when available, plus a link to the run. VOS store publication is reported separately by vos-publisher.
+
+For image builds, sync `.github/vai_notify.py` with the source and install Python 3. The build host uses `~/.feishu.json` and resolves the unique VAI group unless `VAI_FEISHU_CHAT_ID` is set. Notification failures preserve the build exit code. Covered scripts: `docker/build_image.sh`.

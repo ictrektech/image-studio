@@ -1667,4 +1667,6 @@ Immich connectivity state without credentials.
 
 在 Image Studio 的模型列表或 GET /api/v1/models 中检查变体。仅当 current 下指定的主权重和所需组件均非空时才可就绪，Q4 与 Q8 不互相替代。缺少本机权重时 POST /api/v1/generate 返回 409，请补齐对应文件再提交。
 
+`qwen-image-2.1` 没有变体。它从 `leejet/Qwen-Image-2.1-GGUF` 拉取 `qwen_image_2.1-Q4_K.gguf`，从 `Comfy-Org/Qwen-Image-2.1` 拉取 `vae/qwen_image_2.1_vae_bf16.safetensors`，从 `Qwen/Qwen3-VL-8B-Instruct-GGUF` 拉取 `Qwen3VL-8B-Instruct-Q4_K_M.gguf` 和 `mmproj-Qwen3VL-8B-Instruct-F16.gguf`，合计 11,059,819,128 字节。`capabilities` 为 `txt2img`、`img2img`、`edit`；参考图通过 `--llm_vision` 传入 F16 视觉投影。文生图和图像编辑都要求这四个文件非空。镜像中的 `sd-cli` 必须支持 Qwen Image 2.1。
+
 POST /api/v1/scheduler/binding 保留并跳过空白或损坏的历史任务记录。已接收的未结束任务仍会阻止重新绑定（409），请等待任务结束再试。

@@ -1667,4 +1667,6 @@ When the scheduler rejects a stale worker or model registration, POST /api/v1/ge
 
 Check variants in Image Studio or GET /api/v1/models. Readiness requires the named primary weight under current and all required components to be nonempty. Q4 and Q8 are distinct. If POST /api/v1/generate returns 409 for missing local weights, install the requested files and retry.
 
+`qwen-image-2.1` has no variants. It pulls `qwen_image_2.1-Q4_K.gguf` from `leejet/Qwen-Image-2.1-GGUF`, `vae/qwen_image_2.1_vae_bf16.safetensors` from `Comfy-Org/Qwen-Image-2.1`, and both `Qwen3VL-8B-Instruct-Q4_K_M.gguf` and `mmproj-Qwen3VL-8B-Instruct-F16.gguf` from `Qwen/Qwen3-VL-8B-Instruct-GGUF`, 11,059,819,128 bytes in total. Its `capabilities` are `txt2img`, `img2img` and `edit`; reference-image requests pass the F16 vision projector through `--llm_vision`. Both text-to-image and image editing require all four files to be nonempty. The image's `sd-cli` must support Qwen Image 2.1.
+
 POST /api/v1/scheduler/binding skips empty or corrupt historical job records without deleting them. Accepted active jobs still block rebinding (409). Retry after completion.

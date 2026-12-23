@@ -28,6 +28,7 @@ const MODEL_KEYS: [string, string, string, string, string][] = [
   ['flux2', '32B', 'FLUX', 'FLUX.2', 'txt2img'],
   ['qwen-image', '20B', 'Qwen', 'Qwen Image', 'txt2img'],
   ['qwen-image-edit', '20B', 'Qwen Edit', 'Qwen Image Edit', 'img2img, edit'],
+  ['qwen-image-2.1', '7B', 'Qwen', 'Qwen Image 2.1', 'txt2img, img2img, edit'],
   ['lens', '', 'Image', 'Lens', 'txt2img'],
   ['chroma', '6B', 'Image', 'Chroma', 'txt2img'],
   ['chroma-radiance', '6B', 'Image', 'Chroma1 Radiance', 'txt2img'],

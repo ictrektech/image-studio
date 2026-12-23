@@ -17,7 +17,7 @@ Image Studio 是基于 `stable-diffusion.cpp` 的本地图像生成工作台，�
 >
 > 本应用使用 V-Scheduler 内置的 Model Hub。请在安装 Image Studio 前确认 V-Scheduler 已安装并就绪。
 >
-> 安装时 `MODEL_HUB_SHARED_MODELS_PATH` 应选择与 Model Hub 相同的共享目录。Image Studio 的内置模型均由 Model Hub 从 `vivibit/image-studio-*` ModelScope 独立运行仓库拉取，首次使用时可在“模型管理”页面触发下载或同步。
+> 安装时 `MODEL_HUB_SHARED_MODELS_PATH` 应选择与 Model Hub 相同的共享目录。多数内置模型由 Model Hub 从 `vivibit/image-studio-*` ModelScope 独立运行仓库拉取，`qwen-image-2.1` 直接从上游 ModelScope 仓库拉取主权重、VAE、文本编码器和视觉投影；首次使用时可在“模型管理”页面触发下载或同步。
 
 ## 功能
 
@@ -38,6 +38,8 @@ Image Studio 是基于 `stable-diffusion.cpp` 的本地图像生成工作台，�
 ```
 
 如模型未就绪，可在“模型管理”标签页触发 Model Hub 下载或同步。
+
+`qwen-image-2.1` 提供文生图和参考图编辑。它需要 Q4_K 扩散权重、`qwen_image_2.1_vae_bf16.safetensors`、Qwen3-VL-8B Q4_K_M 文本编码器和 F16 视觉投影，共 11.06 GB。运行镜像必须包含支持 Qwen Image 2.1 的 `sd-cli`。
 
 ## 远端计算
 

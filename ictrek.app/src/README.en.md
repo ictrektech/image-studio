@@ -18,7 +18,7 @@ generated-file access, and model management.
 >
 > This app uses the Model Hub included in V-Scheduler. Make sure V-Scheduler is installed and ready before installing Image Studio.
 >
-> At install time, set `MODEL_HUB_SHARED_MODELS_PATH` to the same shared directory used by Model Hub. Built-in Image Studio models are pulled by Model Hub from dedicated `vivibit/image-studio-*` ModelScope runtime repositories; use the Models tab to trigger pull or sync.
+> At install time, set `MODEL_HUB_SHARED_MODELS_PATH` to the same shared directory used by Model Hub. Most built-in Image Studio models are pulled by Model Hub from dedicated `vivibit/image-studio-*` ModelScope runtime repositories. `qwen-image-2.1` pulls its main weights, VAE, text encoder and vision projector directly from upstream ModelScope repositories. Use the Models tab to trigger pull or sync.
 
 ## Features
 
@@ -43,6 +43,8 @@ Expected path:
 ```
 
 If the model is missing, use the Models tab to trigger Model Hub pull or sync.
+
+`qwen-image-2.1` supports text-to-image generation and reference-image editing. It needs the Q4_K diffusion weights, `qwen_image_2.1_vae_bf16.safetensors`, the Qwen3-VL-8B Q4_K_M text encoder and the F16 vision projector, 11.06 GB in total. The worker image must contain an `sd-cli` build with Qwen Image 2.1 support.
 
 ## Remote Compute
 

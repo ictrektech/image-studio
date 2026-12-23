@@ -13,9 +13,9 @@ ARG CUDA_RUNTIME_BASE_IMAGE=swr.cn-southwest-2.myhuaweicloud.com/ictrek/nvidia-c
 # ── 阶段一：编译 CUDA 版 sd-cli（与生产镜像同一脚本/同一 commit）──
 FROM ${CUDA_DEVEL_BASE_IMAGE} AS sd-cpp-builder
 ARG GITHUB_ACCELERATOR=https://gh-proxy.com/
-ARG SD_CPP_REF=97d2990807fe6d558e395f8764198d7c7e7b411c
-ARG GGML_REF=8e800cef2948046cc47f9db6090491c6128ca42c
-ARG SD_CPP_CMAKE_ARGS="-DSD_CUDA=ON -DSD_WEBP=ON -DSD_WEBM=ON -DSD_USE_SYSTEM_WEBP=ON"
+ARG SD_CPP_REF=addada676a2a1f23b49c69ad416185b72b74084d
+ARG GGML_REF=a40bdf1511f543cf722e34be2378e80351c90835
+ARG SD_CPP_CMAKE_ARGS="-DSD_CUDA=ON -DSD_WEBP=ON -DSD_WEBM=ON -DSD_USE_SYSTEM_WEBP=ON -DSD_CUDA_CUTLASS_PATH="
 WORKDIR /tmp
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl build-essential cmake pkg-config tar libwebp-dev && rm -rf /var/lib/apt/lists/*
 COPY docker/install_sd_cpp.sh /usr/local/bin/install_sd_cpp.sh
@@ -29,7 +29,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     IMAGE_STUDIO_MOCK_WHEN_RUNTIME_MISSING=false \
     LD_LIBRARY_PATH=/usr/local/cuda/lib64
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip curl ca-certificates ffmpeg libgomp1 libwebp7 libwebpmux3 procps && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip curl ca-certificates ffmpeg libgomp1 libwebp7 libwebpmux3 libwebpdemux2 procps && rm -rf /var/lib/apt/lists/*
 
 # CUDA 版 sd-cli
 COPY --from=sd-cpp-builder /opt/sd-cpp/bin/sd-cli /usr/local/bin/sd-cli

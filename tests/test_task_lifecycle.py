@@ -13,27 +13,59 @@ from app.services.models import MODEL_DEFS, MODEL_SCOPE_FILES, MODEL_SIZES, MODE
 
 
 class ModelRegistryTest(unittest.TestCase):
-    def test_all_models_use_dedicated_modelscope_repos(self):
-        self.assertEqual(len(MODEL_DEFS), 45)
+    def test_model_catalog_sources_are_consistent(self):
+        self.assertEqual(len(MODEL_DEFS), 46)
         for item in MODEL_DEFS:
             key = item["key"]
-            repo = f"vivibit/image-studio-{key}"
+            primary = item["sources"][0]
             with self.subTest(key=key):
                 self.assertEqual(item["source"], "ms")
-                self.assertEqual(item["model_id"], repo)
-                self.assertEqual(item["sources"], [{"source": "ms", "model_id": repo, "files": MODEL_SCOPE_FILES[key]}])
-                self.assertEqual(item["files"], MODEL_SCOPE_FILES[key])
-                self.assertEqual(item["expected_files"], MODEL_SCOPE_FILES[key])
+                self.assertEqual(item["source"], primary["source"])
+                self.assertEqual(item["model_id"], primary["model_id"])
+                self.assertEqual(item["files"], primary.get("files") or [])
+                expected_files: list[str] = []
+                for source in item["sources"]:
+                    for filename in source.get("files") or []:
+                        if filename not in expected_files:
+                            expected_files.append(filename)
+                self.assertEqual(item["expected_files"], expected_files)
                 self.assertGreater(MODEL_SIZES[key], 0)
 
                 info = model_info(item)
                 self.assertEqual(info.source, "ms")
-                self.assertEqual(info.model_id, repo)
+                self.assertEqual(info.model_id, primary["model_id"])
                 self.assertEqual(info.total_bytes, MODEL_SIZES[key])
 
-                files = set(item["files"])
+                files = set(item["expected_files"])
                 for role_path in (item["runtime"].get("roles") or {}).values():
                     self.assertIn(role_path, files)
+
+        dedicated = [item for item in MODEL_DEFS if item["key"] in MODEL_SCOPE_FILES and item["sources"] == [{
+            "source": "ms",
+            "model_id": f"vivibit/image-studio-{item['key']}",
+            "files": MODEL_SCOPE_FILES[item["key"]],
+        }]]
+        self.assertGreaterEqual(len(dedicated), len(MODEL_DEFS) - 1)
+        qwen21 = get_model_def("qwen-image-2.1")
+        self.assertEqual(qwen21["sources"], [
+            {"source": "ms", "model_id": "leejet/Qwen-Image-2.1-GGUF", "files": ["qwen_image_2.1-Q4_K.gguf"]},
+            {"source": "ms", "model_id": "Comfy-Org/Qwen-Image-2.1", "files": ["vae/qwen_image_2.1_vae_bf16.safetensors"]},
+            {"source": "ms", "model_id": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "files": ["Qwen3VL-8B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-8B-Instruct-F16.gguf"]},
+        ])
+        self.assertEqual(ModelRegistryTest._role_files(qwen21), {
+            "vae": "vae/qwen_image_2.1_vae_bf16.safetensors",
+            "llm": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+            "llm_vision": "mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+        })
+        self.assertEqual(MODEL_SIZES["qwen-image-2.1"], 11059819128)
+        self.assertEqual(qwen21["runtime"]["model_flag"], "--diffusion-model")
+        self.assertEqual(qwen21["runtime"]["ref_flag"], "-r")
+        self.assertTrue(qwen21["runtime"]["parameters"]["reference_image"])
+        self.assertFalse(qwen21["runtime"]["parameters"]["strength"])
+
+    @staticmethod
+    def _role_files(item):
+        return item["runtime"].get("roles") or {}
 
     def test_ready_model_hub_state_wins_over_stale_task_progress(self):
         info = model_info(MODEL_DEFS[0]).model_dump()
@@ -53,14 +85,14 @@ class ModelRegistryTest(unittest.TestCase):
         self.assertIsNone(info.get("progress"))
 
     def test_quantized_variants_preserve_model_count_and_runtime_roles(self):
-        self.assertEqual(len(MODEL_DEFS), 45)
+        self.assertEqual(len(MODEL_DEFS), 46)
         self.assertGreaterEqual(sum(len(items) for items in MODEL_VARIANTS.values()), 30)
 
         for item in MODEL_DEFS:
             info = model_info(item)
             with self.subTest(key=item["key"]):
                 self.assertEqual(info.key, item["key"])
-                self.assertEqual(info.model_id, f"vivibit/image-studio-{item['key']}")
+                self.assertEqual(info.model_id, item["model_id"])
                 for variant in info.variants:
                     effective = get_model_def(item["key"], variant["id"])
                     self.assertNotEqual(effective["expected_files"], [])

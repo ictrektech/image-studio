@@ -158,11 +158,15 @@ text-to-image, image-to-image, text-to-video, and image-to-video. Selecting
 multiple capabilities uses AND semantics, so only model entries that support
 every selected capability remain visible.
 
-All built-in entries are pulled by Model Hub from dedicated ModelScope runtime
+Most built-in entries are pulled by Model Hub from dedicated ModelScope runtime
 repositories under `vivibit/image-studio-*`. Each repository contains the
 curated file list Image Studio needs for exactly one model key: diffusion
 weights plus required VAE, text encoder, vision encoder, tokenizer/config
-files, or GGUF quants where the sd.cpp runtime expects them.
+files, or GGUF quants where the sd.cpp runtime expects them. The
+`qwen-image-2.1` entry pulls its Q4_K GGUF, matching VAE, Qwen3-VL-8B text
+encoder and F16 vision projector directly from the upstream ModelScope
+repositories. Multi-source entries resolve each role file from the listed
+repositories.
 
 ModelScope downloads use the Model Hub compatible layout, so both sides stay in
 sync:
@@ -181,7 +185,7 @@ All models resolve through the same shared-root convention:
 ```
 
 Quantized alternatives are exposed as model variants, not extra top-level
-models: `GET /api/v1/models` still returns the 45 base model entries, and each
+models: `GET /api/v1/models` still returns the 46 base model entries, and each
 entry may include a `variants` list. Pass `model_variant` to generation or
 `variant` to pull/stop APIs to use one of those quantized variants. Empty means
 the default full-precision model. Variants can point to one or more ModelScope
@@ -189,9 +193,19 @@ repositories when a GGUF main model needs separate VAE or text-encoder files.
 The frontend expands base models and variants into separate selectable entries
 so quantized versions are visible and ordered independently.
 
-When a model is ready, Image Studio resolves the largest compatible model file
+When a model is ready, Image Studio resolves the named primary model file
 under that directory (`.safetensors`, `.ckpt`, `.pt`, `.pth`, or `.gguf`) and
 passes it to `sd-cli`.
+
+`qwen-image-2.1` uses the selected text-to-image and image-editing combination:
+`leejet/Qwen-Image-2.1-GGUF` (`qwen_image_2.1-Q4_K.gguf`),
+`Comfy-Org/Qwen-Image-2.1` (`vae/qwen_image_2.1_vae_bf16.safetensors`) and
+`Qwen/Qwen3-VL-8B-Instruct-GGUF` (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` plus
+`mmproj-Qwen3VL-8B-Instruct-F16.gguf`). The catalog entry declares the Qwen
+VAE, text encoder and vision projector roles, supports `txt2img`, `img2img`
+and `edit`, and expects 11,059,819,128 bytes in total. The worker image must
+include an `sd-cli` build with Qwen Image 2.1 support, which passes the
+projector through `--llm_vision` for reference-image editing.
 
 ## V-Router Integration
 

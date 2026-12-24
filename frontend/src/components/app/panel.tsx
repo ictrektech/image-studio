@@ -21,7 +21,7 @@ function PanelHeading({
 }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("flex items-start justify-between gap-3", className)}
+      className={cn("flex min-w-0 items-start justify-between gap-3 [&>*]:min-w-0", className)}
       {...props}
     />
   )

@@ -1,11 +1,15 @@
-import { CheckCircle2, Cloud, DownloadCloud, ExternalLink, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Square, WifiOff } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Cloud, DownloadCloud, ExternalLink, MoreHorizontal, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Square, WifiOff } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Panel, PanelHeading, PanelTitle } from '@/components/app/panel'
 import { StatusBadge } from '@/components/app/status-badge'
@@ -147,7 +151,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
   }
 
   return (
-    <div className="grid gap-2.5">
+    <div className="grid grid-cols-1 gap-2.5">
       <RemoteComputePanel models={models} t={t} />
       <Panel className="p-3">
         <PanelHeading className="mb-3">
@@ -167,7 +171,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
             <Button variant="outline" onClick={() => { onRefresh(); refreshVRouterStatus() }}><RefreshCw size={15} />{t.refresh}</Button>
           </div>
         </PanelHeading>
-        <Alert className={vRouterReachable ? 'mb-3 border-green-300 bg-green-50 text-green-900 dark:border-green-800 dark:bg-green-950/30 dark:text-green-200' : 'mb-3'}>
+        <Alert className="mb-3">
           {vRouterReachable ? <ShieldCheck size={16} /> : <WifiOff size={16} />}
           <AlertDescription>
             <strong>{vRouterReachable ? t.vRouterConnected : t.vRouterUnavailable}</strong>
@@ -186,20 +190,22 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
         ) : (
           <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]">
             {remoteEntries.map(entry => (
-              <article className="rounded-lg border border-blue-300 bg-card p-3 dark:border-blue-800" key={entry.base.key}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-[15px] font-bold">{entry.active.name}</h3>
-                    <p className="mt-1 text-xs text-muted-foreground">{entry.active.description}</p>
+              <Card className="gap-0 rounded-lg py-0 transition-colors hover:border-primary/40" key={entry.base.key}>
+                <CardHeader className="px-4 py-3">
+                  <CardTitle className="truncate text-sm">{entry.active.name}</CardTitle>
+                  <CardDescription className="line-clamp-2 text-xs">{entry.active.description}</CardDescription>
+                  <CardAction>
+                    <StatusBadge status="ready" className="whitespace-nowrap"><ShieldCheck size={14} />{t.modelReady}</StatusBadge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-2 border-t px-4 py-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge variant="secondary">V-Router</Badge>
+                    {displayCapabilities(entryCapabilities(entry)).map(capability => <Badge variant="outline" key={capability}>{capabilityLabel(capability, t)}</Badge>)}
                   </div>
-                  <StatusBadge status="ready" className="shrink-0 whitespace-nowrap"><ShieldCheck size={14} />{t.modelReady}</StatusBadge>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  <Badge>V-Router</Badge>
-                  {displayCapabilities(entryCapabilities(entry)).map(capability => <Badge variant="outline" key={capability}>{capabilityLabel(capability, t)}</Badge>)}
-                </div>
-                <code className="mt-3 block truncate rounded border bg-secondary px-1.5 py-1.5 font-mono text-[11px]">{entry.active.model_id}</code>
-              </article>
+                  <code className="block truncate rounded-md bg-muted px-2 py-1 font-mono text-xs">{entry.active.model_id}</code>
+                </CardContent>
+              </Card>
             ))}
           </div>
         )}
@@ -214,7 +220,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
           <Button variant="outline" onClick={onRefresh}><RefreshCw size={15} />{t.refresh}</Button>
         </PanelHeading>
         {message && (
-          <Alert className="mb-3 border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200">
+          <Alert className="mb-3">
             <AlertDescription>{message}</AlertDescription>
           </Alert>
         )}
@@ -227,23 +233,13 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
           </Empty>
         )}
         {capabilityOptions.length > 0 && (
-          <div className="my-3 rounded-lg bg-secondary p-3">
-            <PanelHeading>
-              <div>
-                <strong className="block text-xs text-foreground">{t.capabilityFilter}</strong>
-                <span className="mt-0.5 block text-[11px] text-muted-foreground">{t.capabilityFilterHelp}</span>
-              </div>
-              {selectedCapabilities.length > 0 && (
-                <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setSelectedCapabilities([])}>
-                  {t.clearCapabilityFilters}
-                </Button>
-              )}
-            </PanelHeading>
+          <div className="my-3 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-muted-foreground" title={t.capabilityFilterHelp}>{t.capabilityFilter}</span>
             <ToggleGroup
               type="multiple"
               variant="outline"
               spacing={1}
-              className="mt-2.5 flex-wrap"
+              className="flex-wrap"
               value={selectedCapabilities}
               onValueChange={setSelectedCapabilities}
             >
@@ -253,6 +249,11 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
+            {selectedCapabilities.length > 0 && (
+              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setSelectedCapabilities([])}>
+                {t.clearCapabilityFilters}
+              </Button>
+            )}
           </div>
         )}
         {models.length > 0 && filteredEntries.length === 0 && (
@@ -263,7 +264,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
             </EmptyHeader>
           </Empty>
         )}
-        <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(420px,1fr))] max-lg:grid-cols-1">
+        <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))] max-lg:grid-cols-1">
           {filteredEntries.map(entry => {
             const model = entry.base
             const active = entry.active
@@ -271,104 +272,102 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
             const ready = active.status === 'ready'
             const downloading = active.status === 'downloading'
             const failed = active.status === 'failed'
+            const entryKey = `${model.key}:${entry.variantId || 'default'}`
+            const summary = [sizeDisplay(active, t), capabilities.map(capability => capabilityLabel(capability, t)).join(' / ')].filter(Boolean).join(' · ')
             const metaFields: [string, string][] = [
               [t.modelVariant, entry.isVariant ? `${active.name} (${entry.variantId})` : t.defaultModelVariant],
-              [t.modelId, active.model_id],
               [t.source, active.source],
               [t.family, active.family],
               [t.paramsLabel, active.params || '-'],
-              [t.capabilities, capabilities.map(capability => capabilityLabel(capability, t)).join(', ')],
               [t.loadPath, active.resolved_path || active.access_path],
               [t.expectedFiles, active.expected_files.join(', ')],
-              [t.size, sizeDisplay(active, t)],
-              [t.status, active.status],
             ]
             return (
-              <article
-                className={
-                  ready
-                    ? 'rounded-lg border border-green-300 bg-card p-3 dark:border-green-700'
-                    : 'rounded-lg border border-orange-300 bg-card p-3 dark:border-orange-700'
-                }
-                key={`${model.key}:${entry.variantId || 'default'}`}
-              >
-                <div className="flex items-start justify-between gap-3.5">
-                  <div className="min-w-0">
-                    <h3 className="text-[15px] font-bold">{entry.isVariant ? `${model.name} · ${active.name}` : model.name}</h3>
-                    <div className="mt-1.5 mb-1 flex flex-wrap gap-1.5">
-                      {entry.isVariant && <Badge className="h-[22px] rounded-full bg-accent px-2 text-[11px] font-semibold text-accent-foreground">{t.modelVariant}</Badge>}
-                      {active.preferred && <Badge className="h-[22px] rounded-full bg-accent px-2 text-[11px] font-semibold text-accent-foreground">{t.preferredModel}</Badge>}
-                      <Badge className="h-[22px] rounded-full bg-accent px-2 text-[11px] font-semibold text-accent-foreground">{active.family}</Badge>
-                      {capabilities.map(capability => (
-                        <Badge className="h-[22px] rounded-full bg-accent px-2 text-[11px] font-semibold text-accent-foreground" key={capability}>{capabilityLabel(capability, t)}</Badge>
-                      ))}
+              <Card className="gap-0 rounded-lg py-0 transition-colors hover:border-primary/40" key={entryKey}>
+                <CardHeader className="px-4 py-3">
+                  <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
+                    <span className="min-w-0 truncate">{entry.isVariant ? `${model.name} · ${active.name}` : model.name}</span>
+                    {active.preferred && <Badge variant="secondary">{t.preferredModel}</Badge>}
+                  </CardTitle>
+                  <CardDescription className="truncate text-xs" title={summary}>{summary}</CardDescription>
+                  <CardAction>
+                    <StatusBadge status={ready ? 'ready' : downloading ? 'downloading' : failed ? 'failed' : 'pending'} className="whitespace-nowrap">
+                      {ready && <ShieldCheck size={14} />}
+                      {failed && <ShieldAlert size={14} />}
+                      {downloading && <Spinner className="size-3.5" />}
+                      {ready ? t.modelReady : failed ? t.modelFailed : downloading ? t.modelDownloading : t.modelMissing}
+                    </StatusBadge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-2 border-t px-4 py-3">
+                  {downloading && (
+                    <div className="space-y-1">
+                      <Progress max={100} value={percent(active)} />
+                      {active.current_file && (
+                        <p className="truncate text-xs text-muted-foreground">
+                          {t.downloadingFile}: {active.current_file}{bytesText(active) && ` · ${bytesText(active)}`}
+                        </p>
+                      )}
                     </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{active.description}</p>
-                  </div>
-                  <StatusBadge status={ready ? 'ready' : downloading ? 'downloading' : failed ? 'failed' : 'pending'} className="shrink-0 whitespace-nowrap">
-                    {ready && <ShieldCheck size={14} />}
-                    {failed && <ShieldAlert size={14} />}
-                    {downloading && <Spinner className="size-3.5" />}
-                    {ready ? t.modelReady : failed ? t.modelFailed : downloading ? t.modelDownloading : t.modelMissing}
-                  </StatusBadge>
-                </div>
-
-                <div className="mt-3.5 grid grid-cols-2 gap-2 gap-x-3 max-md:grid-cols-1">
-                  {metaFields.map(([label, value]) => (
-                    <div className="min-w-0" key={label}>
-                      <span className="mb-1 block text-[11px] text-muted-foreground">{label}</span>
-                      <code className="block truncate rounded border bg-secondary px-1.5 py-1.5 font-mono text-[11px]">{value}</code>
+                  )}
+                  {failed && active.error && <p className="break-all text-xs text-destructive">{active.error}</p>}
+                  <Collapsible>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <CollapsibleTrigger asChild>
+                        <Button variant="ghost" size="xs" className="group shrink-0 text-muted-foreground">
+                          <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
+                          {t.modelDetails}
+                        </Button>
+                      </CollapsibleTrigger>
+                      <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={active.model_id}>{active.model_id}</span>
                     </div>
-                  ))}
-                </div>
-
-                <Progress className="mt-3.5" max={100} value={percent(active)} />
-                {downloading && active.current_file && (
-                  <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
-                    {t.downloadingFile}: {active.current_file}{bytesText(active) && ` · ${bytesText(active)}`}
-                  </p>
-                )}
-                {failed && active.error && <p className="mt-1.5 break-all text-[11px] text-destructive">{active.error}</p>}
-
-                <div className="mt-3 flex flex-wrap gap-2">
+                    <CollapsibleContent className="space-y-2 py-2">
+                      {active.description && <p className="text-xs text-muted-foreground">{active.description}</p>}
+                      <dl className="grid grid-cols-1 gap-1.5 text-xs">
+                        {metaFields.map(([label, value]) => (
+                          <div className="flex min-w-0 items-baseline justify-between gap-3" key={label}>
+                            <dt className="shrink-0 text-muted-foreground">{label}</dt>
+                            <dd className="min-w-0 truncate font-mono" title={value}>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </CardContent>
+                <CardFooter className="gap-2 px-4 py-3">
                   <Button
-                    className="min-w-[132px]"
+                    size="sm"
+                    className="flex-1"
                     disabled={ready || downloading || Boolean(busy)}
                     onClick={() => run(model, entry.variantId, 'pull')}
                   >
                     {ready ? <CheckCircle2 size={15} /> : <DownloadCloud size={15} />}
                     {ready ? t.downloaded : downloading ? `${t.modelDownloading} ${percent(active)}%` : t.downloadModel}
                   </Button>
-                  {downloading && (
-                    <Button
-                      variant="outline"
-                      className="min-w-[132px]"
-                      disabled={Boolean(busy)}
-                      onClick={() => run(model, entry.variantId, 'stop')}
-                    >
-                      <Square size={15} />{t.stopDownload}
-                    </Button>
-                  )}
-                  {(downloading || ready || failed) && (
-                    <Button
-                      variant="outline"
-                      className="min-w-[132px]"
-                      disabled={Boolean(busy)}
-                      onClick={() => run(model, entry.variantId, 'pull-force')}
-                    >
-                      <RotateCcw size={15} />{t.redownload}
-                    </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    className="min-w-[132px]"
-                    disabled={Boolean(busy)}
-                    onClick={() => run(model, entry.variantId, 'sync')}
-                  >
-                    <RefreshCw size={15} />{t.syncModel}
-                  </Button>
-                </div>
-              </article>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon-sm" variant="outline" aria-label={t.actions} disabled={Boolean(busy)}>
+                        <MoreHorizontal size={15} />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {downloading && (
+                        <DropdownMenuItem onSelect={() => run(model, entry.variantId, 'stop')}>
+                          <Square size={15} />{t.stopDownload}
+                        </DropdownMenuItem>
+                      )}
+                      {(downloading || ready || failed) && (
+                        <DropdownMenuItem onSelect={() => run(model, entry.variantId, 'pull-force')}>
+                          <RotateCcw size={15} />{t.redownload}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => run(model, entry.variantId, 'sync')}>
+                        <RefreshCw size={15} />{t.syncModel}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </CardFooter>
+              </Card>
             )
           })}
         </div>
@@ -377,12 +376,22 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
       <Panel className="p-3">
         <PanelTitle>{t.modelHubPathGuide}</PanelTitle>
         <p className="mt-0.5 text-xs text-muted-foreground">{t.modelHubPathHelp}</p>
-        {filteredEntries.map(entry => (
-          <div className="grid grid-cols-[260px_minmax(0,1fr)] items-center gap-3 border-t py-2.5 text-xs first:mt-2.5 max-md:grid-cols-1" key={`${entry.base.key}:${entry.variantId || 'default'}`}>
-            <span className="font-bold text-foreground">{entry.isVariant ? `${entry.base.name} · ${entry.active.name}` : entry.base.name}</span>
-            <code className="truncate rounded border bg-secondary px-1.5 py-1.5 font-mono text-[11px]">{entry.active.access_path}</code>
-          </div>
-        ))}
+        <Table className="mt-3 table-fixed">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[45%] sm:w-[240px]">{t.models}</TableHead>
+              <TableHead>{t.loadPath}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredEntries.map(entry => (
+              <TableRow key={`${entry.base.key}:${entry.variantId || 'default'}`}>
+                <TableCell className="truncate font-medium">{entry.isVariant ? `${entry.base.name} · ${entry.active.name}` : entry.base.name}</TableCell>
+                <TableCell className="truncate font-mono text-xs text-muted-foreground" title={entry.active.access_path}>{entry.active.access_path}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </Panel>
     </div>
   )

@@ -90,6 +90,7 @@ function sortCapabilities(caps: string[]) {
 export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo[]; onRefresh: () => void; t: typeof messages['zh-CN'] }) {
   const vRouterSettingsUrl = `${window.location.origin}/#/app/app-drawer/com.ictrek.v-scheduler/v-scheduler`
   const [busy, setBusy] = useState('')
+  const [openMenuKey, setOpenMenuKey] = useState('')
   const [message, setMessage] = useState('')
   const [selectedCapabilities, setSelectedCapabilities] = useState<string[]>([])
   const [vRouterStatus, setVRouterStatus] = useState<VRouterStatus | null>(null)
@@ -273,6 +274,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
             const downloading = active.status === 'downloading'
             const failed = active.status === 'failed'
             const entryKey = `${model.key}:${entry.variantId || 'default'}`
+            const cardBusy = busy.startsWith(`${model.key}:${entry.variantId}:`)
             const summary = [sizeDisplay(active, t), capabilities.map(capability => capabilityLabel(capability, t)).join(' / ')].filter(Boolean).join(' · ')
             const metaFields: [string, string][] = [
               [t.modelVariant, entry.isVariant ? `${active.name} (${entry.variantId})` : t.defaultModelVariant],
@@ -338,30 +340,43 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
                   <Button
                     size="sm"
                     className="flex-1"
-                    disabled={ready || downloading || Boolean(busy)}
+                    disabled={ready || downloading || cardBusy}
                     onClick={() => run(model, entry.variantId, 'pull')}
                   >
                     {ready ? <CheckCircle2 size={15} /> : <DownloadCloud size={15} />}
                     {ready ? t.downloaded : downloading ? `${t.modelDownloading} ${percent(active)}%` : t.downloadModel}
                   </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button size="icon-sm" variant="outline" aria-label={t.actions} disabled={Boolean(busy)}>
+                  <DropdownMenu
+                    modal={false}
+                    open={openMenuKey === entryKey}
+                    onOpenChange={open => setOpenMenuKey(prev => (open ? entryKey : prev === entryKey ? '' : prev))}
+                  >
+                    <DropdownMenuTrigger
+                      asChild
+                      onPointerDown={event => {
+                        if (openMenuKey && openMenuKey !== entryKey) {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          setOpenMenuKey(entryKey)
+                        }
+                      }}
+                    >
+                      <Button size="icon-sm" variant="outline" aria-label={t.actions}>
                         <MoreHorizontal size={15} />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       {downloading && (
-                        <DropdownMenuItem onSelect={() => run(model, entry.variantId, 'stop')}>
+                        <DropdownMenuItem disabled={cardBusy} onSelect={() => run(model, entry.variantId, 'stop')}>
                           <Square size={15} />{t.stopDownload}
                         </DropdownMenuItem>
                       )}
                       {(downloading || ready || failed) && (
-                        <DropdownMenuItem onSelect={() => run(model, entry.variantId, 'pull-force')}>
+                        <DropdownMenuItem disabled={cardBusy} onSelect={() => run(model, entry.variantId, 'pull-force')}>
                           <RotateCcw size={15} />{t.redownload}
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem onSelect={() => run(model, entry.variantId, 'sync')}>
+                      <DropdownMenuItem disabled={cardBusy} onSelect={() => run(model, entry.variantId, 'sync')}>
                         <RefreshCw size={15} />{t.syncModel}
                       </DropdownMenuItem>
                     </DropdownMenuContent>

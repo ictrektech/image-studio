@@ -7,7 +7,7 @@ function Panel({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <Card
       className={cn(
-        "gap-0 rounded-lg py-0 shadow-[0_6px_18px_rgba(15,23,42,0.035)]",
+        "gap-0 py-0",
         className
       )}
       {...props}
@@ -28,7 +28,7 @@ function PanelHeading({
 }
 
 function PanelTitle({ className, ...props }: React.ComponentProps<"h2">) {
-  return <h2 className={cn("text-[15px] font-bold", className)} {...props} />
+  return <h2 className={cn("text-base font-bold", className)} {...props} />
 }
 
 export { Panel, PanelHeading, PanelTitle }

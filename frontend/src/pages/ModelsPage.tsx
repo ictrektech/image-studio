@@ -12,6 +12,7 @@ import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Panel, PanelHeading, PanelTitle } from '@/components/app/panel'
 import { StatusBadge } from '@/components/app/status-badge'
 import { api, ModelInfo, VRouterStatus } from '../api/client'
@@ -165,9 +166,17 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
   }
 
   return (
-    <div className="grid grid-cols-1 gap-2.5">
-      <RemoteComputePanel models={models} t={t} />
-      <Panel className="p-3">
+    <Tabs defaultValue="local" className="gap-2.5">
+      <TabsList variant="line" className="w-full border-b sm:w-fit">
+        <TabsTrigger value="local">{t.localModels}</TabsTrigger>
+        <TabsTrigger value="remote">{t.remoteModels}</TabsTrigger>
+        <TabsTrigger value="compute">{t.computeBackend}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="compute" className="grid grid-cols-1 gap-2.5">
+        <RemoteComputePanel models={models} t={t} />
+      </TabsContent>
+      <TabsContent value="remote" className="grid grid-cols-1 gap-2.5">
+        <Panel className="p-3">
         <PanelHeading className="mb-3">
           <div>
             <PanelTitle className="flex items-center gap-2"><Cloud size={17} />{t.vRouterCloudModels}</PanelTitle>
@@ -204,7 +213,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
         ) : (
           <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]">
             {remoteEntries.map(entry => (
-              <Card className="gap-0 rounded-lg py-0 transition-colors hover:border-primary/40" key={entry.base.key}>
+              <Card className="gap-0 py-0 transition-colors hover:border-primary/40" key={entry.base.key}>
                 <CardHeader className="px-4 py-3">
                   <CardTitle className="truncate text-sm">{entry.active.name}</CardTitle>
                   <CardDescription className="line-clamp-2 text-xs">{entry.active.description}</CardDescription>
@@ -224,7 +233,8 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
           </div>
         )}
       </Panel>
-
+      </TabsContent>
+      <TabsContent value="local" className="grid grid-cols-1 gap-2.5">
       <Panel className="p-3" ref={localPanelRef}>
         <PanelHeading className="mb-3">
           <div>
@@ -312,7 +322,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
               [t.expectedFiles, active.expected_files.join(', ')],
             ]
             return (
-              <Card className="gap-0 rounded-lg py-0 transition-colors hover:border-primary/40" key={entryKey}>
+              <Card className="gap-0 py-0 transition-colors hover:border-primary/40" key={entryKey}>
                 <CardHeader className="px-4 py-3">
                   <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
                     <span className="min-w-0 truncate">{entry.isVariant ? `${model.name} · ${active.name}` : model.name}</span>
@@ -461,6 +471,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
           </TableBody>
         </Table>
       </Panel>
-    </div>
+      </TabsContent>
+    </Tabs>
   )
 }

@@ -146,7 +146,7 @@ function NumberChips({ values, onChange, presets, placeholder, validate, t }: {
         invalid && 'border-destructive',
       )}>
         {values.map(value => (
-          <span key={value} className="inline-flex items-center gap-1 rounded bg-secondary px-1.5 py-0.5 text-[11px]">
+          <span key={value} className="inline-flex items-center gap-1 rounded bg-secondary px-1.5 py-0.5 text-xs">
             {value}
             <button
               type="button"
@@ -177,7 +177,7 @@ function NumberChips({ values, onChange, presets, placeholder, validate, t }: {
               key={value}
               type="button"
               className={cn(
-                'rounded-full border px-2 py-0.5 text-[11px]',
+                'rounded-full border px-2 py-0.5 text-xs',
                 values.includes(value)
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-border text-muted-foreground hover:border-primary',
@@ -187,7 +187,7 @@ function NumberChips({ values, onChange, presets, placeholder, validate, t }: {
           ))}
         </div>
       )}
-      {invalid && <span className="text-[11px] text-destructive">{t.matrixInvalidValue}</span>}
+      {invalid && <span className="text-xs text-destructive">{t.matrixInvalidValue}</span>}
     </div>
   )
 }
@@ -392,8 +392,8 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
           <Panel className="min-w-0 shrink-0 p-2.5">
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <PanelTitle className="text-xs">{t.positivePrompt}</PanelTitle>
-              <span className="text-[11px] text-muted-foreground">{t.matrixPromptEditable}</span>
-              <span className="ml-auto text-[11px] text-muted-foreground">{shownWidth}×{shownHeight}</span>
+              <span className="text-xs text-muted-foreground">{t.matrixPromptEditable}</span>
+              <span className="ml-auto text-xs text-muted-foreground">{shownWidth}×{shownHeight}</span>
             </div>
             <Textarea
               value={promptText}
@@ -403,7 +403,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
               placeholder={t.positivePrompt}
             />
             <div className="mt-1.5 grid gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">{t.negativePrompt}</label>
+              <label className="text-xs font-medium text-muted-foreground">{t.negativePrompt}</label>
               <Textarea
                 value={negativeText}
                 onChange={e => setNegativeText(e.target.value)}
@@ -417,7 +417,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
           <Panel className="min-w-0 shrink-0 p-2.5">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <PanelTitle className="text-xs">{t.matrixGridTitle}</PanelTitle>
-          <span className="text-[11px] text-muted-foreground">{t.matrixPreviewHint}</span>
+          <span className="text-xs text-muted-foreground">{t.matrixPreviewHint}</span>
           <Button
             variant={selecting ? 'ghost' : 'outline'}
             size="sm"
@@ -429,7 +429,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
           </Button>
         </div>
         <Dialog open={templateOpen} onOpenChange={open => !open && setTemplateOpen(false)}>
-          <DialogContent className="w-[min(380px,100%)] gap-4 rounded-xl p-5 sm:max-w-[380px]">
+          <DialogContent className="w-[min(380px,100%)] gap-4 p-5 sm:max-w-[380px]">
             <DialogHeader>
               <DialogTitle className="text-base">{t.matrixSaveTemplate}</DialogTitle>
             </DialogHeader>
@@ -521,15 +521,15 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
                     {output && job ? (
                       <img className="size-full object-contain" src={api.outputUrl(job.job_id, output)} alt="" />
                     ) : submitFailed ? (
-                      <span className="rounded-full border border-destructive px-2 py-0.5 text-[11px] text-destructive">{t.matrixSubmitFailed}</span>
+                      <span className="rounded-full border border-destructive px-2 py-0.5 text-xs text-destructive">{t.matrixSubmitFailed}</span>
                     ) : job ? (
-                      <div className="flex flex-col items-center gap-1 text-[11px] text-muted-foreground">
+                      <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
                         <StatusBadge status={job.status}>{job.status}</StatusBadge>
                         {job.status === 'failed' && <span className="line-clamp-2 px-1 text-center text-destructive">{job.error || t.generationFailed}</span>}
                         {(job.status === 'queued' || job.status === 'running') && <span>{Math.round(job.progress * 100)}%</span>}
                       </div>
                     ) : (
-                      <div className="flex flex-col items-center gap-1 text-[11px] text-muted-foreground">
+                      <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
                         <span className="rounded-full border border-dashed px-2 py-0.5">{groupMatches && jobId ? t.matrixMissingJob : t.matrixPendingCell}</span>
                         <span>#{index + 1}</span>
                       </div>
@@ -651,11 +651,11 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
             </div>
           </div>
           {cfgUnsupportedNames.length > 0 && (
-            <p className="break-words text-[11px] text-amber-700 dark:text-amber-400">
+            <p className="break-words text-xs text-amber-700 dark:text-amber-400">
               {t.matrixCfgUnsupported.replace('{models}', cfgUnsupportedNames.join('、'))}
             </p>
           )}
-          <p className="break-words text-[11px] text-muted-foreground">{t.matrixHint} {t.matrixBatchForced}</p>
+          <p className="break-words text-xs text-muted-foreground">{t.matrixHint} {t.matrixBatchForced}</p>
           {(validation || error) && <p className="text-xs text-destructive">{validation || error}</p>}
         </div>
       </Panel>

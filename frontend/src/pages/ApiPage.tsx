@@ -256,7 +256,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
   return (
     <div className="mt-5">
       <Separator className="mb-3" />
-      <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+      <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
         {children}
       </div>
     </div>
@@ -265,7 +265,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function AuthCard({ warn, children }: { warn?: boolean; children: ReactNode }) {
   return (
-    <Card className={`mt-3 gap-0 rounded-lg px-3.5 py-3 ${warn ? 'border-orange-200 bg-orange-50 dark:border-orange-900/60 dark:bg-orange-950/30' : 'bg-card'}`}>
+    <Card className={`mt-3 gap-2 px-3.5 py-3 ${warn ? 'border-orange-200 bg-orange-50 dark:border-orange-900/60 dark:bg-orange-950/30' : 'bg-card'}`}>
       {children}
     </Card>
   )
@@ -364,39 +364,39 @@ POST /api/v1/generate
 
       <div id="image-api-flow"><SectionHeading>{t.apiFlowTitle}</SectionHeading></div>
       <p className="mt-0.5 text-xs text-muted-foreground">{t.apiFlowHelp}</p>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiStatusNote}</p>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiStatusNote}</p>
       <GuideCode t={t}>{SETUP_EXAMPLE}</GuideCode>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiSetupNote}</p>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiSetupNote}</p>
 
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeA}</h4>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeA}</h4>
       <GuideCode t={t}>{RECIPE_A}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeB}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiRecipeBNote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeB}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiRecipeBNote}</p>
       <GuideCode t={t}>{RECIPE_B}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeC}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiRecipeCNote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeC}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiRecipeCNote}</p>
       <GuideCode t={t}>{RECIPE_C}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeD}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiRecipeDNote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeD}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiRecipeDNote}</p>
       <GuideCode t={t}>{RECIPE_D}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeE}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiRecipeENote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeE}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiRecipeENote}</p>
       <GuideCode t={t}>{RECIPE_E}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeF}</h4>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeF}</h4>
       <GuideCode t={t}>{RECIPE_F}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeG}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiRecipeGNote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeG}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiRecipeGNote}</p>
       <GuideCode t={t}>{RECIPE_G}</GuideCode>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiRecipeH}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiRecipeHNote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiRecipeH}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiRecipeHNote}</p>
       <GuideCode t={t}>{RECIPE_H}</GuideCode>
 
-      <h4 id="image-api-errors" className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiErrorsTitle}</h4>
-      <pre className="mt-1.5 whitespace-pre-wrap font-sans text-[12.5px] leading-loose text-muted-foreground">{t.apiErrList}</pre>
+      <h4 id="image-api-errors" className="mt-4 mb-1 text-sm font-semibold">{t.apiErrorsTitle}</h4>
+      <pre className="mt-1.5 whitespace-pre-wrap font-sans text-xs leading-loose text-muted-foreground">{t.apiErrList}</pre>
 
       <SectionHeading>{t.apiParamsTitle}</SectionHeading>
       <p className="mt-0.5 text-xs text-muted-foreground">{t.apiParamsHelp}</p>
-      <Table className="mt-2 text-[13px]">
+      <Table className="mt-2 text-xs">
         <TableHeader>
           <TableRow><TableHead>{t.apiColParam}</TableHead><TableHead>{t.apiColType}</TableHead><TableHead>{t.apiColDefault}</TableHead><TableHead>{t.apiColDesc}</TableHead></TableRow>
         </TableHeader>
@@ -411,13 +411,13 @@ POST /api/v1/generate
           ))}
         </TableBody>
       </Table>
-      <h4 className="mt-4 mb-1 text-[13.5px] font-bold">{t.apiModelShapeTitle}</h4>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiModelShapeNote}</p>
+      <h4 className="mt-4 mb-1 text-sm font-semibold">{t.apiModelShapeTitle}</h4>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiModelShapeNote}</p>
       <GuideCode t={t}>{MODEL_SHAPE_EXAMPLE}</GuideCode>
 
       <SectionHeading>{t.apiModelsTitle}</SectionHeading>
       <p className="mt-0.5 text-xs text-muted-foreground">{t.apiModelsHelp}</p>
-      <Table className="mt-2 text-[13px]">
+      <Table className="mt-2 text-xs">
         <TableHeader>
           <TableRow><TableHead>{t.apiColKey}</TableHead><TableHead>{t.apiColVariant}</TableHead><TableHead>{t.paramsLabel}</TableHead><TableHead>{t.source}</TableHead><TableHead>{t.apiColFamily}</TableHead><TableHead>{t.apiColName}</TableHead><TableHead>{t.apiColCaps}</TableHead></TableRow>
         </TableHeader>
@@ -435,7 +435,7 @@ POST /api/v1/generate
           ))}
         </TableBody>
       </Table>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.apiVideoNote}</p>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.apiVideoNote}</p>
 
       <SectionHeading>{t.apiPullTitle}</SectionHeading>
       <p className="mt-0.5 text-xs text-muted-foreground">{t.apiPullHelp}</p>
@@ -445,7 +445,7 @@ POST /api/v1/generate
       <p className="mt-0.5 text-xs text-muted-foreground">{t.authIntro}</p>
 
       <AuthCard>
-        <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-bold"><ShieldCheck size={15} /> {t.authSameAccountTitle}</div>
+        <div className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck size={15} /> {t.authSameAccountTitle}</div>
         <p className="mb-2 text-xs text-muted-foreground">{t.authSameAccountBody}</p>
         <pre className={preCode}>{`# VOS 内同账户前端 / app 直接携带当前登录用户的 token：
 curl -X POST /api/com.ictrek.image-studio/api/v1/generate \\
@@ -455,7 +455,7 @@ curl -X POST /api/com.ictrek.image-studio/api/v1/generate \\
       </AuthCard>
 
       <AuthCard>
-        <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-bold"><UserCircle2 size={15} /> {t.authExternalTitle}</div>
+        <div className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold"><UserCircle2 size={15} /> {t.authExternalTitle}</div>
         <p className="mb-2 text-xs text-muted-foreground">{t.authExternalBody}</p>
         <pre className={preCode}>{`# VOS 外部调用：换成 VOS 网关域名即可，token 决定数据归属账户
 curl -X POST https://<vos-host>/api/com.ictrek.image-studio/api/v1/generate \\
@@ -472,7 +472,7 @@ https://<vos-host>/api/com.ictrek.image-studio/api/v1/outputs/<job_id>/output.pn
       </AuthCard>
 
       <AuthCard warn>
-        <div className="mb-1.5 text-[13px] font-bold">{t.authAnonymousTitle}</div>
+        <div className="mb-1.5 text-sm font-semibold">{t.authAnonymousTitle}</div>
         <p className="text-xs text-muted-foreground">{t.authAnonymousBody}</p>
       </AuthCard>
 

@@ -37,7 +37,7 @@ function NumberField({ label, value, onChange }: {
   onChange: (next: number | undefined) => void
 }) {
   return (
-    <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
       <span className="shrink-0">{label}</span>
       <Input
         type="number"
@@ -195,7 +195,7 @@ export default function TemplateDialog({
     return (
       <div className="flex max-h-[68vh] flex-col gap-3 overflow-y-auto pr-0.5">
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             <span>{t.templateNameLabel}</span>
             <Input
               className="h-8 text-xs"
@@ -203,7 +203,7 @@ export default function TemplateDialog({
               onChange={e => setDraft({ ...draft, name: e.target.value })}
             />
           </label>
-          <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             <span>{t.templateDescriptionLabel}</span>
             <Input
               className="h-8 text-xs"
@@ -214,7 +214,7 @@ export default function TemplateDialog({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="shrink-0">{t.model}</span>
             <Select
               value={modelValue}
@@ -242,7 +242,7 @@ export default function TemplateDialog({
           <NumberField label={t.steps} value={payload.steps} onChange={value => setField('steps', value)} />
           <NumberField label={t.cfgScale} value={payload.cfg_scale} onChange={value => setField('cfg_scale', value)} />
           <NumberField label={t.seed} value={payload.seed} onChange={value => setField('seed', value)} />
-          <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="shrink-0">{t.sampler}</span>
             <Select
               value={samplerValue || EMPTY_SAMPLER}
@@ -268,7 +268,7 @@ export default function TemplateDialog({
         </div>
 
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             <span>{t.positivePrompt}</span>
             <Textarea
               rows={2}
@@ -277,7 +277,7 @@ export default function TemplateDialog({
               onChange={e => setField('prompt', e.target.value)}
             />
           </label>
-          <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             <span>{t.negativePrompt}</span>
             <Textarea
               rows={2}
@@ -289,7 +289,7 @@ export default function TemplateDialog({
         </div>
 
         {(
-          <div className="rounded-md border p-2 text-[11px]">
+          <div className="rounded-md border p-2 text-xs">
             <div className="mb-1 flex items-center gap-2">
               <p className="font-semibold text-muted-foreground">{t.templateOtherParams}</p>
               {!editingOther && (
@@ -307,7 +307,7 @@ export default function TemplateDialog({
               <div className="flex flex-col gap-1.5">
                 <Textarea
                   rows={10}
-                  className="min-h-[180px] font-mono text-[11px]"
+                  className="min-h-[180px] font-mono text-xs"
                   value={otherText}
                   onChange={e => { setOtherText(e.target.value); setOtherError('') }}
                 />
@@ -413,7 +413,7 @@ export default function TemplateDialog({
                 />
                 <div className="pointer-events-none min-w-0 flex-1">
                   <p className="truncate text-xs font-semibold">{tpl.name}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">
+                  <p className="truncate text-xs text-muted-foreground">
                     {summarize(tpl) || tpl.description || t.templateNotSet}
                   </p>
                 </div>

@@ -31,7 +31,7 @@ function CheckRow({ className, ...props }: React.ComponentProps<"label">) {
   return (
     <label
       className={cn(
-        "flex min-h-9 items-center gap-2 rounded-md border bg-card px-2.5 py-2 text-[13px] font-semibold",
+        "flex min-h-9 items-center gap-2 rounded-md border bg-card px-2.5 py-2 text-sm font-semibold",
         className
       )}
       {...props}

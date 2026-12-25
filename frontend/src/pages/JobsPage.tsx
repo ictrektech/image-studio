@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CloudUpload, Download, GitCompareArrows, Pencil, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -89,7 +90,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           {selectedCount < 2 && <span className="text-muted-foreground">{t.comparePickMore}</span>}
           {selectedCount >= MAX_COMPARE_TARGETS && <span className="text-muted-foreground">{t.compareMaxTargets}</span>}
           {selectedCount > 0 && (
-            <Button variant="ghost" size="sm" className="ml-auto h-7 px-2 text-xs" onClick={clearComparePair}>
+            <Button variant="ghost" size="sm" className="ml-auto" onClick={clearComparePair}>
               <X size={14} />{t.compareClear}
             </Button>
           )}
@@ -104,11 +105,11 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           const selectable = !!(output && !isVideo)
           const picked = selectable && isPicked(job.job_id, output)
           return (
-            <div
-              className={`grid items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-colors max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content] ${selecting && picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
+            <Card
+              className={`grid items-center gap-2.5 p-2.5 text-xs transition-colors max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content] ${selecting && picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
               key={job.job_id}
             >
-              <div className="relative grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-[11px] text-muted-foreground">
+              <div className="relative grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-xs text-muted-foreground">
                 {output && isVideo ? (
                   <video className="size-full object-cover" src={api.outputUrl(job.job_id, output)} preload="metadata" muted />
                 ) : output ? (
@@ -143,7 +144,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
               <p className="truncate">{job.prompt}</p>
               <div className="flex gap-1.5">
                 {output && (
-                  <Button variant="outline" size="icon" asChild>
+                  <Button variant="outline" size="icon-sm" asChild>
                     <a href={api.outputUrl(job.job_id, output)} download title={t.downloadOutput}><Download size={15} /></a>
                   </Button>
                 )}
@@ -160,15 +161,15 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
                   </Button>
                 )}
                 {job.status === 'succeeded' && !pending && !failed && (
-                  <Button variant="outline" size="icon" onClick={() => upload(job)} disabled={busy === job.job_id} title={t.immichUpload}><CloudUpload size={15} /></Button>
+                  <Button variant="outline" size="icon-sm" onClick={() => upload(job)} disabled={busy === job.job_id} title={t.immichUpload}><CloudUpload size={15} /></Button>
                 )}
                 {failed && (
-                  <Button variant="outline" size="icon" onClick={() => retry(job)} disabled={busy === job.job_id} title={t.immichRetry}><RotateCcw size={15} /></Button>
+                  <Button variant="outline" size="icon-sm" onClick={() => retry(job)} disabled={busy === job.job_id} title={t.immichRetry}><RotateCcw size={15} /></Button>
                 )}
-                <Button variant="outline" size="icon" className="text-destructive hover:text-destructive" onClick={() => remove(job.job_id)} title={t.deleteJob}><Trash2 size={15} /></Button>
+                <Button variant="outline" size="icon-sm" className="text-destructive hover:text-destructive" onClick={() => remove(job.job_id)} title={t.deleteJob}><Trash2 size={15} /></Button>
               </div>
               <ImmichUploadStatus job={job} t={t} />
-            </div>
+            </Card>
           )
         })}
         {jobs.length === 0 && (

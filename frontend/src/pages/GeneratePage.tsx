@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Check, ChevronDown, Settings2, SlidersHorizontal, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, LayoutGrid, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Settings2, SlidersHorizontal, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -26,6 +26,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { CheckRow, Field, FieldRow, IgnoredTag } from '@/components/app/field'
 import { useConfirm } from '@/components/app/confirm'
 import TemplateDialog from '@/components/app/template-dialog'
+import { ModeSwitch } from '@/components/app/mode-switch'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
 import { openInPhotoCraft } from '../api/photoCraft'
 import { applyRuntimeDefaults, isPristineDefaultTemplate, repairLegacyL4TDefaults, resolveTemplateApply, switchModelDefaults } from '../generationDefaults'
@@ -979,7 +980,16 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
       {confirmElement}
       <div className={cn('flex min-h-0 flex-1', !isMobile && paramsOpen && 'gap-2.5')}>
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-        <div className="flex min-h-9 shrink-0 items-center gap-2 px-4">
+        <div className="flex shrink-0 items-center gap-2 pr-4">
+          <ModeSwitch
+            mode="chat"
+            t={t}
+            onChange={mode => {
+              if (mode !== 'matrix') return
+              if (matrixGroups.length > 0) setMatrixGroupId(matrixGroups[0].id)
+              setMatrixView(true)
+            }}
+          />
           <div className="flex min-w-0 items-center gap-1.5">
             <UserCircle2 size={14} className="shrink-0 text-muted-foreground" />
             {session ? (
@@ -998,9 +1008,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
               <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={openCompare}>
                 <GitCompareArrows size={14} />{t.compareStartSelected.replace('{n}', String(compareState.targets.length))}
               </Button>
-            )}
-            {matrixGroups.length > 0 && (
-              <Button variant="ghost" size="icon-sm" onClick={() => { setMatrixGroupId(matrixGroups[0].id); setMatrixView(true) }} title={t.matrixGridTitle} aria-label={t.matrixGridTitle}><LayoutGrid size={14} /></Button>
             )}
             <Button variant="ghost" size="icon-sm" onClick={() => { loadJobs().catch(() => undefined); loadInputs(); onRefresh() }} title={t.refreshModels} aria-label={t.refreshModels}><RefreshCw size={14} /></Button>
             <Button variant="ghost" size="icon-sm" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults} aria-label={t.resetModelDefaults}><RotateCcw size={14} /></Button>
@@ -1111,7 +1118,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
         </MessageScrollerProvider>
 
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-        <div className="relative shrink-0 px-4 pb-4 pt-1">
+        <div className="relative shrink-0 px-4 pt-1">
           {supportsInit && (
             <input
               ref={fileInputRef}
@@ -1218,9 +1225,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                       t={t}
                       dotClass={dotColor.dot}
                     />
-                    <InputGroupButton size="icon-sm" variant="outline" className="rounded-full" disabled={!modelReady || !modelUsable} onClick={() => setMatrixView(true)} aria-label={t.matrixTitle} title={t.matrixTitle}>
-                      <LayoutGrid />
-                    </InputGroupButton>
                     <InputGroupButton type="submit" size="icon-sm" variant="default" className="rounded-full" disabled={submitting || !modelReady || !modelUsable} aria-label={isVideoModel ? t.submitVideo : t.submit} title={isVideoModel ? t.submitVideo : t.submit}>
                       {submitting ? <Spinner className="size-3.5" /> : <ArrowUp />}
                     </InputGroupButton>

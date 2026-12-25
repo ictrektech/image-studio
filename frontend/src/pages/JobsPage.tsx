@@ -106,7 +106,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           const picked = selectable && isPicked(job.job_id, output)
           return (
             <Card
-              className={`grid items-center gap-2.5 p-2.5 text-xs transition-colors max-md:grid-cols-1 md:grid-cols-[74px_92px_minmax(180px,0.75fr)_92px_82px_minmax(220px,1fr)_max-content] ${selecting && picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
+              className={`grid min-w-0 items-center gap-2.5 p-2.5 text-xs transition-colors max-lg:grid-cols-1 lg:grid-cols-[64px_84px_minmax(0,1fr)_64px_56px_minmax(0,1fr)_max-content] lg:gap-2 ${selecting && picked ? 'border-primary bg-primary/5' : ''} ${selecting && selectable ? 'cursor-pointer hover:border-primary/60' : ''}`}
               key={job.job_id}
             >
               <div className="relative grid size-16 place-items-center overflow-hidden rounded-md border bg-secondary text-xs text-muted-foreground">
@@ -135,14 +135,14 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
               <StatusBadge status={job.status}>{job.status}</StatusBadge>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <code className="truncate font-mono">{job.job_id}</code>
+                  <code className="min-w-0 truncate font-mono">{job.job_id}</code>
                 </TooltipTrigger>
                 <TooltipContent>{job.job_id}</TooltipContent>
               </Tooltip>
               <span>{job.width} x {job.height}</span>
               <span>{job.steps} steps</span>
-              <p className="truncate">{job.prompt}</p>
-              <div className="flex gap-1.5">
+              <p className="min-w-0 truncate">{job.prompt}</p>
+              <div className="flex shrink-0 gap-1.5">
                 {output && (
                   <Button variant="outline" size="icon-sm" asChild>
                     <a href={api.outputUrl(job.job_id, output)} download title={t.downloadOutput}><Download size={15} /></a>
@@ -151,7 +151,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
                 {output && !isVideo && (
                   <Button
                     variant="outline"
-                    size="icon"
+                    size="icon-sm"
                     title={t.editInPhotoCraft}
                     onClick={() => {
                       openInPhotoCraft(job.job_id, output, t.editInPhotoCraft).catch(error => toast.error(error instanceof Error ? error.message : t.generationFailed))

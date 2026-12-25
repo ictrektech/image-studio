@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Bookmark, ChevronDown, GitCompareArrows, SquareCheck, X } from 'lucide-react'
+import { Bookmark, ChevronDown, GitCompareArrows, SquareCheck, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { Panel, PanelTitle } from '@/components/app/panel'
+import { ModeSwitch } from '@/components/app/mode-switch'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/app/status-badge'
 import { api, type GeneratePayload, type JobRecord, type ModelInfo } from '../api/client'
@@ -359,11 +360,9 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
   }
 
   return (
-    <div className="flex flex-col gap-2.5 p-2.5 md:px-3 lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5 md:px-3 lg:overflow-hidden">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={onBack}>
-          <ArrowLeft size={14} />{t.matrixBack}
-        </Button>
+        <ModeSwitch mode="matrix" t={t} onChange={mode => { if (mode === 'chat') onBack() }} />
         <PanelTitle className="text-sm">{t.matrixTitle}</PanelTitle>
         <span className="text-xs text-muted-foreground">{t.matrixCount.replace('{n}', String(count))}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">

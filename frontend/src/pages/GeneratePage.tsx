@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Check, ChevronDown, Settings2, SlidersHorizontal, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, ArrowUp, Check, ChevronDown, ChevronUp, Settings2, SlidersHorizontal, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -332,6 +332,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const hadStoredPayload = useRef(Boolean(readStoredPayload(payload.model_key, payload.model_variant)))
   const initializedDefaults = useRef(false)
   const [jobs, setJobs] = useState<JobRecord[]>([])
+  const [visibleJobCount, setVisibleJobCount] = useState(20)
   const [inputs, setInputs] = useState<InputItem[]>([])
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [placements, setPlacements] = useState<ComputePlacement[]>([])
@@ -771,6 +772,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   }
 
   const sortedJobs = useMemo(() => [...jobs].reverse(), [jobs])
+  const visibleJobs = useMemo(() => sortedJobs.slice(-visibleJobCount), [sortedJobs, visibleJobCount])
 
   const dotColor = modelReady && modelUsable
     ? { dot: 'bg-emerald-500', halo: 'bg-emerald-100' }
@@ -1030,7 +1032,12 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
               </EmptyHeader>
             </Empty>
           )}
-          {sortedJobs.map(job => {
+          {sortedJobs.length > visibleJobCount && (
+            <Button variant="outline" size="sm" className="mx-auto" onClick={() => setVisibleJobCount(count => count + 20)}>
+              <ChevronUp size={14} />{t.loadMoreJobs}
+            </Button>
+          )}
+          {visibleJobs.map(job => {
             const round = roundOf.get(job.job_id)
             const lineage = lineageOf(job)
             const initThumb = job.metadata?.init_input_id

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { CloudUpload, Download, GitCompareArrows, Pencil, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, CloudUpload, Download, GitCompareArrows, Pencil, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -13,13 +13,18 @@ import { openInPhotoCraft } from '../api/photoCraft'
 import { toast } from 'sonner'
 import { messages } from '../i18n'
 import { hasFailedUpload, hasPendingUpload, hasPendingUploads, ImmichUploadStatus, useImmichUploads } from '../immichUploads'
+import { paginateEntries } from '../lib/modelCards'
 import {
   clearComparePair, isPicked as isComparePicked, MAX_COMPARE_TARGETS, openCompare, toggleCompareTarget,
   useCompareState,
 } from '../lib/compare/compareStore'
 
+const JOBS_PAGE_SIZE = 20
+
 export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   const [jobs, setJobs] = useState<JobSummary[]>([])
+  const [page, setPage] = useState(1)
+  const panelRef = useRef<HTMLDivElement>(null)
   // 对比选择模式：从标题行「对比」进入后，缩略图上才显示勾选框；进入前列表保持干净。
   const [selecting, setSelecting] = useState(false)
   const { targets } = useCompareState()
@@ -27,6 +32,14 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   const isPicked = (jobId: string, filename: string) => isComparePicked(jobId, filename)
 
   const load = async () => setJobs(await api.listJobsSummary())
+  const paged = useMemo(() => paginateEntries(jobs, page, JOBS_PAGE_SIZE), [jobs, page])
+  useEffect(() => {
+    if (page > paged.totalPages) setPage(paged.totalPages)
+  }, [page, paged.totalPages])
+  const goToPage = (nextPage: number) => {
+    setPage(nextPage)
+    panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   const { confirm, confirmElement } = useConfirm(t)
   const { upload, retry, busy } = useImmichUploads(t, load, confirm)
 
@@ -50,7 +63,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
   }, [pendingUploads])
 
   return (
-    <Panel className="p-3">
+    <Panel className="p-3" ref={panelRef}>
       {confirmElement}
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -97,7 +110,7 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
         </div>
       )}
       <div className="grid gap-2">
-        {jobs.map(job => {
+        {paged.items.map(job => {
           const output = job.outputs[0]
           const isVideo = output ? /\.(mp4|webm|mov)$/i.test(output) : false
           const pending = hasPendingUpload(job)
@@ -180,6 +193,17 @@ export default function JobsPage({ t }: { t: typeof messages['zh-CN'] }) {
           </Empty>
         )}
       </div>
+      {paged.totalPages > 1 && (
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+          <Button variant="outline" size="sm" disabled={paged.page <= 1} onClick={() => goToPage(paged.page - 1)}>
+            <ChevronLeft size={14} />{t.prevPage}
+          </Button>
+          <span>{t.pageIndicator.replace('{current}', String(paged.page)).replace('{total}', String(paged.totalPages))}</span>
+          <Button variant="outline" size="sm" disabled={paged.page >= paged.totalPages} onClick={() => goToPage(paged.page + 1)}>
+            {t.nextPage}<ChevronRight size={14} />
+          </Button>
+        </div>
+      )}
     </Panel>
   )
 }

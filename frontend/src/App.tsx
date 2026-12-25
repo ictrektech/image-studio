@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, CircleCheck, CircleOff, CircleX, Clock, Cpu, Database, ImageIcon, Info, ListChecks, LoaderCircle, Monitor, Moon, PlugZap, Sun } from 'lucide-react'
+import { useCallback, useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { AlertTriangle, CircleCheck, CircleOff, CircleX, Clock, Database, ImageIcon, Info, ListChecks, LoaderCircle, Monitor, Moon, PlugZap, Sun } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { LocaleSwitcher } from '@/components/ui/locale-switcher'
+import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, AboutInfo, ImmichStatus, ModelInfo } from './api/client'
 import GeneratePage from './pages/GeneratePage'
@@ -20,6 +19,24 @@ import appIcon from './assets/icon.png'
 import { useTheme } from './hooks/useTheme'
 
 type Tab = 'generate' | 'models' | 'jobs' | 'api'
+const SIDEBAR_WIDTH_STORAGE_KEY = 'image-studio.sidebar-width'
+const SIDEBAR_WIDTH_DEFAULT = 208
+const SIDEBAR_WIDTH_MIN = 176
+const SIDEBAR_WIDTH_MAX = 360
+
+function clampSidebarWidth(value: number) {
+  return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)))
+}
+
+function readSidebarWidth() {
+  try {
+    const value = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY))
+    if (Number.isFinite(value) && value > 0) return clampSidebarWidth(value)
+  } catch {
+    // 禁用 localStorage 时用默认宽度
+  }
+  return SIDEBAR_WIDTH_DEFAULT
+}
 
 const tabs: { key: Tab; icon: typeof ImageIcon; labelKey: 'generate' | 'models' | 'jobs' | 'api' }[] = [
   { key: 'generate', icon: ImageIcon, labelKey: 'generate' },
@@ -42,7 +59,30 @@ export default function App() {
   // 不能把 immich ping 也带成 2s 一次）
   const [immich, setImmich] = useState<ImmichStatus | null>(null)
   const { theme, cycleTheme } = useTheme()
-
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth))
+    } catch {
+      // 无法持久化时仅本次会话生效
+    }
+  }, [sidebarWidth])
+  const startSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = sidebarWidth
+    const onMove = (moveEvent: PointerEvent) => setSidebarWidth(clampSidebarWidth(startWidth + moveEvent.clientX - startX))
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', stop)
+      document.body.style.removeProperty('cursor')
+      document.body.style.removeProperty('user-select')
+    }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', stop)
+  }
   const refresh = useCallback(async () => {
     let nextError = ''
     try {
@@ -111,81 +151,82 @@ export default function App() {
   }
   const immichState = immich?.state ?? ''
   const { label: immichLabel, tone: immichTone, Icon: ImmichIcon } = immichStates[immichState] ?? immichStates['']
-  const immichChip = (
-    <Badge
-      variant="outline"
-      role="img"
-      aria-label={`${t.immichChipName} · ${immichLabel}`}
-      tabIndex={0}
-      className="h-[34px] gap-2 rounded-md px-3 text-xs font-medium text-muted-foreground"
-    >
-      <ImmichIcon size={16} className={`${immichTone} ${immich ? '' : 'animate-spin'}`} />
-      <span>{t.immichChipName}</span>
-    </Badge>
-  )
   const readyCount = visibleModels.filter(model => model.status === 'ready').length
+
+  const navItems = tabs.map(({ key, icon: Icon, labelKey }) => (
+    <SidebarMenuItem key={key}>
+      <SidebarMenuButton
+        isActive={tab === key}
+        tooltip={t[labelKey]}
+        onClick={() => setTab(key)}
+        className="h-8 font-medium data-[active=true]:bg-accent data-[active=true]:text-primary hover:data-[active=true]:bg-accent hover:data-[active=true]:text-primary"
+      >
+        <Icon size={16} />
+        <span>{t[labelKey]}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  ))
+  const brand = (
+    <div className="flex min-w-0 items-center gap-2">
+      <img className="block size-9 shrink-0 rounded-[10px] object-cover shadow-[0_8px_20px_rgba(8,60,80,0.14)] group-data-[collapsible=icon]:size-8!" src={appIcon} alt="" />
+      <div className="min-w-0 group-data-[collapsible=icon]:hidden">
+        <h1 className="truncate text-base font-bold leading-tight">Image Studio</h1>
+        <p className="mt-0.5 truncate text-xs text-muted-foreground" title={t.appSubtitle}>{t.appSubtitle}</p>
+      </div>
+    </div>
+  )
+
+  const themeIcon = theme === 'light' ? <Sun size={15} /> : theme === 'dark' ? <Moon size={15} /> : <Monitor size={15} />
+  const themeLabel = theme === 'light' ? t.themeLight : theme === 'dark' ? t.themeDark : t.themeAuto
+  const sidebarUtilities = (
+    <div className="flex flex-wrap items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:items-center">
+      <SidebarTrigger className="size-8 shrink-0 text-muted-foreground" />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={() => setAboutOpen(true)} aria-label={t.about}><Info /></Button>
+        </TooltipTrigger>
+        <TooltipContent>{t.about}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={cycleTheme} aria-label={themeLabel}>{themeIcon}</Button>
+        </TooltipTrigger>
+        <TooltipContent>{themeLabel}</TooltipContent>
+      </Tooltip>
+      <LocaleSwitcher />
+    </div>
+  )
 
   return (
     <TooltipProvider delayDuration={200}>
-    <div className="flex h-svh flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b bg-card px-4 py-2.5 md:h-[68px] md:flex-nowrap md:px-6">
-        <div className="flex min-w-0 items-center gap-3">
-          <img className="block size-[42px] rounded-[10px] object-cover shadow-[0_8px_20px_rgba(8,60,80,0.14)]" src={appIcon} alt="" />
-          <div>
-            <h1 className="text-xl font-bold leading-tight">Image Studio</h1>
-            <p className="mt-1 text-xs text-muted-foreground">{t.appSubtitle}</p>
-          </div>
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2.5">
-          <Badge variant="outline" className="h-[34px] gap-2 rounded-md px-3 text-xs font-medium text-muted-foreground"><Cpu size={16} /><span>{about?.profile || 'local'}</span></Badge>
-          <Badge variant="outline" className="h-[34px] gap-2 rounded-md px-3 text-xs font-medium text-muted-foreground"><Database size={16} /><span>{readyCount}/{visibleModels.length || 1} models</span></Badge>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Badge variant="outline" className="h-[34px] gap-2 rounded-md px-3 text-xs font-medium text-muted-foreground"><PlugZap size={16} /><span className="max-w-[220px] truncate">{about?.sd_cpp_bin || 'sd-cli'}</span></Badge>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-[80vw] break-all"><p>{about?.sd_cpp_bin || 'sd-cli'}</p></TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>{immichChip}</TooltipTrigger>
-            <TooltipContent className="max-w-[80vw] break-all">
-              <p>{t.immichChipName} · {immichLabel}</p>
-              {immich?.detail && <p className="mt-1 opacity-80">{immich.detail}</p>}
-            </TooltipContent>
-          </Tooltip>
-          <Button variant="outline" className="h-[34px] gap-2 rounded-md px-3 text-xs font-semibold text-foreground shadow-none" onClick={() => setAboutOpen(true)}>
-            <Info size={16} /><span>{t.about}</span>
-          </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-[34px] w-[34px] rounded-md shadow-none"
-                onClick={cycleTheme}
-                aria-label={theme === 'light' ? t.themeLight : theme === 'dark' ? t.themeDark : t.themeAuto}
-              >
-                {theme === 'light' ? <Sun size={16} /> : theme === 'dark' ? <Moon size={16} /> : <Monitor size={16} />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{theme === 'light' ? t.themeLight : theme === 'dark' ? t.themeDark : t.themeAuto}</TooltipContent>
-          </Tooltip>
-          <LocaleSwitcher />
-        </div>
-      </header>
-      <nav className="shrink-0 border-b bg-card px-4 py-2 md:px-6">
-        <Tabs value={tab} onValueChange={value => setTab(value as Tab)}>
-          <TabsList>
-            {tabs.map(({ key, icon: Icon, labelKey }) => (
-              <TabsTrigger key={key} value={key}>
-                <Icon size={16} />{t[labelKey]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      </nav>
+    <SidebarProvider className="h-svh overflow-hidden" style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
+      <Sidebar collapsible="icon" variant="inset">
+          <SidebarHeader className="px-1.5 py-1.5">
+            {brand}
+          </SidebarHeader>
+          <SidebarContent className="px-2">
+            <SidebarMenu className="gap-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:w-8">{navItems}</SidebarMenu>
+          </SidebarContent>
+          <SidebarFooter className="p-1.5">
+            {sidebarUtilities}
+          </SidebarFooter>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t.sidebarResize}
+            title={t.sidebarResize}
+            onPointerDown={startSidebarResize}
+            className="absolute inset-y-0 right-0 z-20 hidden w-2 cursor-col-resize touch-none hover:bg-primary/30 group-data-[collapsible=icon]:hidden sm:block"
+          />
+      </Sidebar>
+      <SidebarInset className="min-h-0 overflow-hidden border md:peer-data-[variant=inset]:rounded-lg">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b bg-card px-3 md:hidden">
+          <SidebarTrigger className="-ml-1 size-8 shrink-0" />
+          <span className="truncate text-sm font-semibold">Image Studio</span>
+        </header>
       {modelsError && (
-        <div className="shrink-0 px-4 pt-3">
-          <Alert variant="destructive" className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
+        <div className="shrink-0 px-3 pt-3 md:px-6">
+          <Alert variant="destructive">
             <AlertTriangle />
             <AlertDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               <span className="font-semibold">{t.modelsLoadFailed}</span>
@@ -197,25 +238,30 @@ export default function App() {
         </div>
       )}
       {error && (
-        <div className="shrink-0 px-4 pt-3">
-          <Alert variant="destructive" className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
+        <div className="shrink-0 px-3 pt-3 md:px-6">
+          <Alert variant="destructive">
             <AlertTriangle />
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === 'generate' && <GeneratePage models={models} modelsError={modelsError} onRefresh={refresh} onOpenModels={() => setTab('models')} t={t} />}
-        {tab !== 'generate' && (
-          <div className="p-3 pb-6 md:px-3">
+      {tab === 'generate' ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <GeneratePage models={models} modelsError={modelsError} onRefresh={refresh} onOpenModels={() => setTab('models')} t={t} />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="p-3 pb-6 md:p-4">
             {tab === 'models' && <ModelsPage models={models} onRefresh={refresh} t={t} />}
             {tab === 'jobs' && <JobsPage t={t} />}
             {tab === 'api' && <ApiPage models={models} t={t} />}
           </div>
-        )}
-      </div>
+        </div>
+      )}
+      </SidebarInset>
+    </SidebarProvider>
       <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
-        <DialogContent className="w-[min(520px,100%)] gap-0 rounded-xl p-5 sm:max-w-[520px]">
+        <DialogContent className="w-[min(520px,calc(100%-2rem))] gap-0 overflow-hidden p-5 sm:max-w-[520px]">
           <DialogHeader className="flex-row items-center gap-3">
             <img src={appIcon} alt="" className="size-11 rounded-[10px]" />
             <div className="min-w-0">
@@ -223,29 +269,44 @@ export default function App() {
               <p className="mt-1 text-xs text-muted-foreground">{t.appSubtitle}</p>
             </div>
           </DialogHeader>
-          <dl className="mt-5 grid gap-2.5">
-            <div className="rounded-lg bg-secondary px-3 py-2.5">
-              <dt className="text-[11px] font-bold text-muted-foreground">{t.vosAppVersion}</dt>
+          <dl className="mt-5 grid min-w-0 grid-cols-1 gap-2.5">
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.vosAppVersion}</dt>
               <dd className="mt-1 break-all font-mono text-xs">{about?.app_version || window.__APP_VERSION__ || t.unavailable}</dd>
             </div>
-            <div className="rounded-lg bg-secondary px-3 py-2.5">
-              <dt className="text-[11px] font-bold text-muted-foreground">{t.frontendImage}</dt>
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.frontendImage}</dt>
               <dd className="mt-1 break-all font-mono text-xs">{window.__FRONTEND_IMAGE__ || t.unavailable}</dd>
             </div>
-            <div className="rounded-lg bg-secondary px-3 py-2.5">
-              <dt className="text-[11px] font-bold text-muted-foreground">{t.backendImage}</dt>
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.backendImage}</dt>
               <dd className="mt-1 break-all font-mono text-xs">{window.__BACKEND_IMAGE__ || t.unavailable}</dd>
             </div>
-            <div className="rounded-lg bg-secondary px-3 py-2.5">
-              <dt className="text-[11px] font-bold text-muted-foreground">{t.deploymentProfile}</dt>
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.deploymentProfile}</dt>
               <dd className="mt-1 break-all font-mono text-xs">{about?.profile || t.unavailable}</dd>
+            </div>
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.readyModels}</dt>
+              <dd className="mt-1 font-mono text-xs">{readyCount}/{visibleModels.length || 1}</dd>
+            </div>
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.sdCliPath}</dt>
+              <dd className="mt-1 break-all font-mono text-xs">{about?.sd_cpp_bin || t.unavailable}</dd>
+            </div>
+            <div className="min-w-0 rounded-lg bg-secondary px-3 py-2.5">
+              <dt className="text-xs font-bold text-muted-foreground">{t.immichChipName}</dt>
+              <dd className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
+                <ImmichIcon size={14} className={`shrink-0 ${immichTone} ${immich ? '' : 'animate-spin'}`} />
+                <span className="shrink-0">{immichLabel}</span>
+                {immich?.detail && <span className="min-w-0 flex-1 truncate text-muted-foreground" title={immich.detail}>{immich.detail}</span>}
+              </dd>
             </div>
           </dl>
         </DialogContent>
       </Dialog>
       <Toaster />
       <CompareView models={models} modelsError={modelsError} onRetryModels={refresh} onGoGenerate={() => setTab('generate')} t={t} />
-    </div>
     </TooltipProvider>
   )
 }

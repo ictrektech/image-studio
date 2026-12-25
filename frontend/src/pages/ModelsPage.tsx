@@ -1,5 +1,5 @@
-import { CheckCircle2, ChevronDown, Cloud, DownloadCloud, ExternalLink, MoreHorizontal, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Square, WifiOff } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Cloud, DownloadCloud, ExternalLink, MoreHorizontal, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Square, WifiOff } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -7,6 +7,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -15,6 +16,7 @@ import { Panel, PanelHeading, PanelTitle } from '@/components/app/panel'
 import { StatusBadge } from '@/components/app/status-badge'
 import { api, ModelInfo, VRouterStatus } from '../api/client'
 import { messages } from '../i18n'
+import { filterModelEntries, paginateEntries, sortReadyFirst } from '../lib/modelCards'
 import RemoteComputePanel from './RemoteComputePanel'
 
 type T = typeof messages['zh-CN']
@@ -93,6 +95,9 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
   const [openMenuKey, setOpenMenuKey] = useState('')
   const [message, setMessage] = useState('')
   const [selectedCapabilities, setSelectedCapabilities] = useState<string[]>([])
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const localPanelRef = useRef<HTMLDivElement>(null)
   const [vRouterStatus, setVRouterStatus] = useState<VRouterStatus | null>(null)
   const downloading = models.some(model => model.status === 'downloading' || model.variants?.some(variant => variant.status === 'downloading'))
   const modelEntries = useMemo(
@@ -110,15 +115,23 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
     () => sortCapabilities(Array.from(new Set(localEntries.flatMap(entry => displayCapabilities(entryCapabilities(entry)))))),
     [localEntries],
   )
-  const filteredEntries = useMemo(
-    () => selectedCapabilities.length === 0
+  const filteredEntries = useMemo(() => {
+    const byCapability = selectedCapabilities.length === 0
       ? localEntries
       : localEntries.filter(entry => {
         const caps = entryCapabilities(entry)
         return selectedCapabilities.every(capability => caps.includes(capability))
-      }),
-    [localEntries, selectedCapabilities],
-  )
+      })
+    const matched = filterModelEntries(byCapability, query, entry =>
+      `${entry.base.name} ${entry.base.key} ${entry.active.name} ${entry.active.model_id} ${entry.active.family}`,
+    )
+    return sortReadyFirst(matched, entry => entry.active.status === 'ready')
+  }, [localEntries, selectedCapabilities, query])
+  const pagedEntries = useMemo(() => paginateEntries(filteredEntries, page), [filteredEntries, page])
+  const goToPage = (nextPage: number) => {
+    setPage(nextPage)
+    localPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const refreshVRouterStatus = () => api.vRouterStatus()
     .then(setVRouterStatus)
@@ -212,7 +225,7 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
         )}
       </Panel>
 
-      <Panel className="p-3">
+      <Panel className="p-3" ref={localPanelRef}>
         <PanelHeading className="mb-3">
           <div>
             <PanelTitle>{t.localModels}</PanelTitle>
@@ -233,40 +246,54 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
             </EmptyHeader>
           </Empty>
         )}
-        {capabilityOptions.length > 0 && (
+        {localEntries.length > 0 && (
           <div className="my-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground" title={t.capabilityFilterHelp}>{t.capabilityFilter}</span>
-            <ToggleGroup
-              type="multiple"
-              variant="outline"
-              spacing={1}
-              className="flex-wrap"
-              value={selectedCapabilities}
-              onValueChange={setSelectedCapabilities}
-            >
-              {capabilityOptions.map(capability => (
-                <ToggleGroupItem key={capability} value={capability}>
-                  {capabilityLabel(capability, t)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            {selectedCapabilities.length > 0 && (
-              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setSelectedCapabilities([])}>
-                {t.clearCapabilityFilters}
-              </Button>
+            <div className="relative w-full sm:w-56">
+              <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={event => { setQuery(event.target.value); setPage(1) }}
+                placeholder={t.modelSearchPlaceholder}
+                aria-label={t.modelSearchPlaceholder}
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+            {capabilityOptions.length > 0 && (
+              <>
+                <span className="text-xs font-medium text-muted-foreground" title={t.capabilityFilterHelp}>{t.capabilityFilter}</span>
+                <ToggleGroup
+                  type="multiple"
+                  variant="outline"
+                  spacing={1}
+                  className="flex-wrap"
+                  value={selectedCapabilities}
+                  onValueChange={value => { setSelectedCapabilities(value); setPage(1) }}
+                >
+                  {capabilityOptions.map(capability => (
+                    <ToggleGroupItem key={capability} value={capability}>
+                      {capabilityLabel(capability, t)}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                {selectedCapabilities.length > 0 && (
+                  <Button variant="ghost" size="sm" className="shrink-0" onClick={() => { setSelectedCapabilities([]); setPage(1) }}>
+                    {t.clearCapabilityFilters}
+                  </Button>
+                )}
+              </>
             )}
           </div>
         )}
-        {models.length > 0 && filteredEntries.length === 0 && (
+        {localEntries.length > 0 && filteredEntries.length === 0 && (
           <Empty className="border-0 py-6">
             <EmptyHeader>
-              <EmptyTitle>{t.noModelsMatchFilter}</EmptyTitle>
-              <EmptyDescription>{t.capabilityFilterHelp}</EmptyDescription>
+              <EmptyTitle>{query.trim() ? t.modelSearchEmpty : t.noModelsMatchFilter}</EmptyTitle>
+              {!query.trim() && <EmptyDescription>{t.capabilityFilterHelp}</EmptyDescription>}
             </EmptyHeader>
           </Empty>
         )}
         <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))] max-lg:grid-cols-1">
-          {filteredEntries.map(entry => {
+          {pagedEntries.items.map(entry => {
             const model = entry.base
             const active = entry.active
             const capabilities = displayCapabilities(entryCapabilities(entry))
@@ -386,6 +413,32 @@ export default function ModelsPage({ models, onRefresh, t }: { models: ModelInfo
             )
           })}
         </div>
+        {localEntries.length > 0 && filteredEntries.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>{t.modelCount.replace('{count}', String(filteredEntries.length))}</span>
+            {pagedEntries.totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={pagedEntries.page <= 1}
+                  onClick={() => goToPage(pagedEntries.page - 1)}
+                >
+                  <ChevronLeft size={14} />{t.prevPage}
+                </Button>
+                <span>{t.pageIndicator.replace('{current}', String(pagedEntries.page)).replace('{total}', String(pagedEntries.totalPages))}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={pagedEntries.page >= pagedEntries.totalPages}
+                  onClick={() => goToPage(pagedEntries.page + 1)}
+                >
+                  {t.nextPage}<ChevronRight size={14} />
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </Panel>
 
       <Panel className="p-3">

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, Settings2, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, LayoutGrid, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Settings2, SlidersHorizontal, CloudUpload, Database, Download, DownloadCloud, GitCompareArrows, ImageIcon, LayoutGrid, Pencil, Play, Plus, RefreshCw, RotateCcw, Sparkles, Square, Trash2, UserCircle2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -12,16 +12,18 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Progress } from '@/components/ui/progress'
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from '@/components/ui/message-scroller'
+import { Message, MessageContent, MessageFooter, MessageHeader } from '@/components/ui/message'
+import { Bubble, BubbleContent } from '@/components/ui/bubble'
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Textarea } from '@/components/ui/textarea'
-import { useIsMobile } from '@/hooks/use-mobile'
 import { CheckRow, Field, FieldRow, IgnoredTag } from '@/components/app/field'
-import { Panel, PanelHeading, PanelTitle } from '@/components/app/panel'
-import { StatusBadge } from '@/components/app/status-badge'
 import { useConfirm } from '@/components/app/confirm'
 import TemplateDialog from '@/components/app/template-dialog'
 import { api, ComputePlacement, GeneratePayload, InputItem, JobRecord, ModelInfo, SessionInfo, TemplateInfo } from '../api/client'
@@ -74,12 +76,13 @@ interface ModelEntry {
 }
 
 /** 可搜索模型选择器：就绪模型优先、未就绪灰显；点未就绪项由父组件提示拉取。 */
-function ModelPicker({ value, remote, local, onPick, t }: {
+function ModelPicker({ value, remote, local, onPick, t, dotClass }: {
   value: string
   remote: ModelEntry[]
   local: ModelEntry[]
   onPick: (entry: ModelEntry) => void
   t: Dict
+  dotClass: string
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -103,12 +106,14 @@ function ModelPicker({ value, remote, local, onPick, t }: {
     const ready = status === 'ready'
     const selected = `${entry.base.key}::${entry.variantId}` === value
     return (
-      <button
+      <Button
         key={`${entry.base.key}::${entry.variantId}`}
         type="button"
+        variant="ghost"
+        size="sm"
         onClick={() => { setOpen(false); onPick(entry) }}
         className={cn(
-          'flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-secondary',
+          'h-auto w-full justify-start gap-2 px-2 py-1.5 text-left text-xs font-normal',
           !ready && 'text-muted-foreground',
         )}
         title={entry.label}
@@ -124,45 +129,48 @@ function ModelPicker({ value, remote, local, onPick, t }: {
           </span>
         ) : null}
         {selected && <Check size={13} className="shrink-0 text-primary" />}
-      </button>
+      </Button>
     )
   }
 
   return (
     <Popover open={open} onOpenChange={next => { setOpen(next); if (!next) setQuery('') }}>
       <PopoverTrigger asChild>
-        <button
+        <Button
           type="button"
-          className="flex h-7 w-[210px] max-w-full items-center justify-between gap-1 rounded-md border border-input bg-transparent px-2 text-xs shadow-xs outline-none hover:bg-secondary focus-visible:border-ring"
+          variant="outline"
+          size="sm"
+          className="max-w-[200px] min-w-0 justify-between gap-1 rounded-full px-2.5 text-xs font-normal"
           title={current?.label}
         >
+          <span className={cn('size-2 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
           <span className={cn('min-w-0 truncate', current && !currentReady && 'text-muted-foreground')}>
             {current?.label || value.split('::')[0]}
           </span>
           <ChevronDown size={13} className="shrink-0 text-muted-foreground" />
-        </button>
+        </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[300px] p-0">
+      <PopoverContent align="end" className="w-[300px] p-0">
         <div className="border-b p-1.5">
           <Input
             autoFocus
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder={t.modelSearchPlaceholder}
-            className="h-7 px-2 text-xs"
+            className="h-8 text-xs"
           />
         </div>
         <div className="max-h-72 overflow-y-auto py-1">
           {remoteRows.length > 0 && (
             <div>
-              <p className="px-2 py-1 text-[10px] font-bold text-muted-foreground">{t.vRouterCloudModels}</p>
+              <p className="px-2 py-1 text-xs font-semibold text-muted-foreground">{t.vRouterCloudModels}</p>
               {remoteRows.map(row)}
             </div>
           )}
           {localRows.length > 0 && (
             <div>
               {remoteRows.length > 0 && <div className="my-1 border-t" />}
-              <p className="px-2 py-1 text-[10px] font-bold text-muted-foreground">{t.localModels}</p>
+              <p className="px-2 py-1 text-xs font-semibold text-muted-foreground">{t.localModels}</p>
               {localRows.map(row)}
             </div>
           )}
@@ -172,16 +180,6 @@ function ModelPicker({ value, remote, local, onPick, t }: {
         </div>
       </PopoverContent>
     </Popover>
-  )
-}
-
-/** 紧凑字段：标签在左、控件在右，用于顶部参数条，省掉每行标签的垂直空间。 */
-function CompactField({ label, className, children }: { label: ReactNode; className?: string; children: ReactNode }) {
-  return (
-    <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
-      <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">{label}</span>
-      {children}
-    </div>
   )
 }
 
@@ -354,14 +352,14 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     SELECTED_MODEL_STORAGE_KEY,
   ))
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [qsOpen, setQsOpen] = useState(true)
+  const [paramsOpen, setParamsOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 768))
   const [negOpen, setNegOpen] = useState(false)
   const [playingUrl, setPlayingUrl] = useState('')
+  const [previewUrl, setPreviewUrl] = useState('')
   const [matrixView, setMatrixView] = useState(false)
   const [matrixBusy, setMatrixBusy] = useState(false)
   const [matrixGroupId, setMatrixGroupId] = useState('')
   const [matrixGroups, setMatrixGroups] = useState<MatrixGroup[]>(() => loadMatrixGroups(typeof window === 'undefined' ? null : window.localStorage))
-  const messagesRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const { confirm, confirmElement } = useConfirm(t)
   const isMobile = useIsMobile()
@@ -618,11 +616,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     api.computePlacements().then(setPlacements).catch(() => undefined)
   }, [])
 
-  // 新消息到达时贴底（Radix ScrollArea 的滚动发生在 viewport 元素上）
-  useEffect(() => {
-    const viewport = messagesRef.current?.querySelector('[data-radix-scroll-area-viewport]')
-    if (viewport) viewport.scrollTop = viewport.scrollHeight
-  }, [jobs])
 
   const roundOf = useMemo(() => {
     const map = new Map<string, number>()
@@ -778,51 +771,23 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
 
   const sortedJobs = useMemo(() => [...jobs].reverse(), [jobs])
 
-  const dotColor = modelReady
+  const dotColor = modelReady && modelUsable
     ? { dot: 'bg-emerald-500', halo: 'bg-emerald-100' }
     : modelDownloading
       ? { dot: 'bg-sky-500', halo: 'bg-sky-100' }
       : { dot: 'bg-red-500', halo: 'bg-red-100' }
 
-  if (matrixView) {
-    return (
-      <MatrixPage
-        models={imageModels.map(entry => ({ ref: `${entry.base.key}::${entry.variantId}`, label: entry.label }))}
-        samplerOptions={samplerOptions}
-        payload={payload}
-        t={t}
-        busy={matrixBusy}
-        groups={matrixGroups}
-        activeGroupId={matrixGroupId}
-        onSelectGroup={setMatrixGroupId}
-        onSubmit={submitMatrix}
-        onBack={() => setMatrixView(false)}
-        jobs={jobs}
-        allModels={models}
-      />
-    )
-  }
-
-  return (
-    <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-2.5 md:px-3">
-      {confirmElement}
-      <Panel className="px-2.5 py-1.5">
-        <Collapsible open={qsOpen} onOpenChange={setQsOpen}>
-        <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+  const paramsBody = (
+    <>
+        <div className="mb-3">
           {templates.length > 0 ? (
-          <div className="flex min-w-0 items-center gap-1">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
-                  className="inline-flex h-7 max-w-[190px] items-center gap-1.5 rounded-full border border-indigo-200 bg-accent px-2.5 text-xs font-medium text-accent-foreground transition-colors hover:border-indigo-300"
-                  title={t.templateLabel}
-                >
-                  <Sparkles size={12} className="shrink-0 text-indigo-500" />
-                  <span className="truncate">
-                    {templates.find(tpl => tpl.id === appliedTemplateId)?.name ?? t.templateLabel}
-                  </span>
+                <Button variant="outline" size="sm" className="w-full justify-between gap-1 text-xs font-normal" title={t.templateLabel}>
+                  <Sparkles size={12} className="shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 truncate text-left">{templates.find(tpl => tpl.id === appliedTemplateId)?.name ?? t.templateLabel}</span>
                   <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-44">
                 {templates.map(tpl => (
@@ -840,80 +805,29 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
           ) : (
-            <button
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-border bg-secondary px-2.5 py-1 text-xs text-foreground hover:border-indigo-300 hover:text-indigo-600"
-              onClick={openCreateTemplate}
-            >
+            <Button variant="outline" size="sm" className="w-full border-dashed text-xs" onClick={openCreateTemplate}>
               <Plus size={12} />{t.templateSave}
-            </button>
-          )}
-          <TemplateDialog
-            open={templateDialogOpen}
-            templates={templates}
-            initialId={templateInitialId}
-            createPayload={templateCreatePayload}
-            modelOptions={imageModels.map(entry => ({ value: `${entry.base.key}::${entry.variantId}`, label: entry.label }))}
-            samplers={samplerOptions}
-            t={t}
-            onClose={() => { setTemplateDialogOpen(false); setTemplateCreatePayload(null) }}
-            onApply={applyTemplate}
-            onUpdate={updateTemplate}
-            onCreate={createTemplate}
-            onDelete={removeTemplate}
-            onSaveCurrent={openCreateTemplate}
-          />
-          <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-            <Button variant="ghost" size="icon" className="size-7" onClick={onRefresh} title={t.refreshModels}><RefreshCw size={13} /></Button>
-            <Button variant="ghost" size="icon" className="size-7" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults}><RotateCcw size={13} /></Button>
-            <span className={cn('rounded-full p-[3px]', dotColor.halo)}><span className={cn('block size-[7px] rounded-full', dotColor.dot)} /></span>
-            <strong className="whitespace-nowrap text-[11px] text-foreground">{activeModel?.name || selectedModel?.name || (modelsError ? t.modelsLoadFailed : t.noModelsConfigured)}</strong>
-            <span className="hidden sm:inline">{modelReady ? t.modelReady : modelDownloading ? `${t.modelDownloading} ${modelProgress}%` : modelUsable ? t.modelMissing : t.chooseModelHint}</span>
-            {activeModel && <code className="min-w-0 truncate">{activeModel.source} · {activeModel.family} · {formatSize(modelSize(activeModel))}</code>}
-            {!modelReady && activeModel && (
-              <Button variant="ghost" size="xs" disabled={modelDownloading} onClick={downloadModel}>
-                {modelDownloading ? <Spinner className="size-3.5" /> : <DownloadCloud size={13} />}
-                {modelDownloading ? `${modelProgress}%` : t.downloadModel}
-              </Button>
-            )}
-            {modelDownloading && <Button variant="ghost" size="xs" onClick={stopModelDownload}><Square size={13} />{t.stopDownload}</Button>}
-            {(!modelReady || !modelUsable) && <Button variant="ghost" size="xs" onClick={onOpenModels}><Database size={13} />{t.openModelManagement}</Button>}
-            <Button variant="ghost" size="icon" className="size-7" onClick={() => setQsOpen(v => !v)} title={t.modelPanelTitle}>
-              <ChevronDown size={15} className={cn('transition-transform', qsOpen && 'rotate-180')} />
             </Button>
-          </div>
+          )}
         </div>
-        <CollapsibleContent>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <CompactField label={t.modelPanelTitle} className="min-w-0">
-            <ModelPicker
-              value={`${payload.model_key}::${payload.model_variant}`}
-              remote={remoteImageModels}
-              local={localImageModels}
-              onPick={pickModelEntry}
-              t={t}
-            />
-          </CompactField>
-          <CompactField label={t.width}><Input type="number" className="h-7 w-16 px-1.5 text-xs" value={payload.width} onChange={e => setPayload({ ...payload, width: Number(e.target.value) })} /></CompactField>
-          <CompactField label={t.height}><Input type="number" className="h-7 w-16 px-1.5 text-xs" value={payload.height} onChange={e => setPayload({ ...payload, height: Number(e.target.value) })} /></CompactField>
-          <CompactField label={t.steps}><Input type="number" className="h-7 w-14 px-1.5 text-xs" value={payload.steps} onChange={e => setPayload({ ...payload, steps: Number(e.target.value) })} /></CompactField>
-          <CompactField label={ig(t.cfgScale, !supportsParam('cfg_scale'))}><Input type="number" step="0.5" className="h-7 w-14 px-1.5 text-xs" value={payload.cfg_scale} disabled={!supportsParam('cfg_scale')} onChange={e => setPayload({ ...payload, cfg_scale: Number(e.target.value) })} /></CompactField>
-          <CompactField label={t.sampler}>
-            <Select value={payload.sampler} onValueChange={value => setPayload({ ...payload, sampler: value })}>
-              <SelectTrigger size="sm" className="h-7 w-[7.25rem] px-2 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent position="popper" className="max-h-72">
-                {samplerOptions.map(v => <SelectItem value={v} key={v}>{v}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </CompactField>
-          <CompactField label={t.seed}><Input type="number" title={t.randomSeedHint} className="h-7 w-20 px-1.5 text-xs" value={payload.seed} onChange={e => setPayload({ ...payload, seed: Number(e.target.value) })} /></CompactField>
-        </div>
+        <FieldRow className="mt-2.5 sm:grid-cols-2">
+          <ParamInput label={t.width} type="number" min={64} max={4096} step={8} value={payload.width} onChange={e => setPayload({ ...payload, width: Number(e.target.value) })} />
+          <ParamInput label={t.height} type="number" min={64} max={4096} step={8} value={payload.height} onChange={e => setPayload({ ...payload, height: Number(e.target.value) })} />
+        </FieldRow>
+        <FieldRow className="mt-2.5 sm:grid-cols-2">
+          <ParamInput label={t.steps} type="number" min={1} max={150} value={payload.steps} onChange={e => setPayload({ ...payload, steps: Number(e.target.value) })} />
+          <ParamInput label={ig(t.cfgScale, !supportsParam('cfg_scale'))} type="number" step={0.5} value={payload.cfg_scale} disabled={!supportsParam('cfg_scale')} onChange={e => setPayload({ ...payload, cfg_scale: Number(e.target.value) })} />
+        </FieldRow>
+        <FieldRow className="mt-2.5 sm:grid-cols-2">
+          <ParamSelect label={t.sampler} value={payload.sampler} onValueChange={value => setPayload({ ...payload, sampler: value })} options={samplerOptions} />
+          <ParamInput label={t.seed} type="number" title={t.randomSeedHint} value={payload.seed} onChange={e => setPayload({ ...payload, seed: Number(e.target.value) })} />
+        </FieldRow>
         {modelPlacements.length > 0 && (
-          <div className="mt-1.5">
-            <CompactField label={t.remoteComputePlacement}>
+          <div className="mt-2.5">
+            <Field label={t.remoteComputePlacement}>
               <Select value={compute?.deployment_id || 'local'} onValueChange={value => setComputeId(value === 'local' ? '' : value)}>
-                <SelectTrigger size="sm" className="h-7 min-w-[160px] px-2 text-xs"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="local">{t.remoteComputeLocal}</SelectItem>
                   {modelPlacements.map((row, index) => (
@@ -923,286 +837,11 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                   ))}
                 </SelectContent>
               </Select>
-            </CompactField>
+            </Field>
           </div>
         )}
-        </CollapsibleContent>
-        </Collapsible>
-      </Panel>
-      {jobs[0] && (jobs[0].status === 'queued' || jobs[0].status === 'running') && (
-        <div className="flex flex-wrap items-center gap-2.5 rounded-lg border bg-card px-3 py-2 text-xs shadow-[0_6px_18px_rgba(15,23,42,0.035)]">
-          <span className="whitespace-nowrap font-bold">{t.currentJob}</span>
-          <StatusBadge status={jobs[0].status}>{jobs[0].status}</StatusBadge>
-          <code className="truncate font-mono">{jobs[0].job_id}</code>
-          <Progress max={1} value={jobs[0].progress} className="min-w-[120px] flex-1" />
-          <span className="whitespace-nowrap font-bold text-accent-foreground">{Math.round(jobs[0].progress * 100)}%</span>
-          <span className="max-w-[40%] truncate text-muted-foreground">{jobs[0].prompt.slice(0, 60)}{jobs[0].prompt.length > 60 ? '…' : ''}</span>
-        </div>
-      )}
-      <ResizablePanelGroup orientation={isMobile ? 'vertical' as const : 'horizontal' as const} className="min-h-[420px] flex-1">
-      {/* 左栏：聊天主窗口 */}
-      <ResizablePanel defaultSize={isMobile ? 62 : 70} minSize={isMobile ? 35 : 48}>
-      <Panel className="flex h-full min-h-0 flex-col overflow-hidden p-0">
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b bg-secondary px-3 py-1.5">
-          <PanelTitle className="text-sm">{t.chatTitle}</PanelTitle>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <UserCircle2 size={15} className="shrink-0 text-muted-foreground" />
-            {session && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <code className="max-w-[200px] truncate text-[11px] text-muted-foreground">{session.user_key}</code>
-                </TooltipTrigger>
-                <TooltipContent>{session.user_key}</TooltipContent>
-              </Tooltip>
-            )}
-            {!session && <code className="text-[11px] text-muted-foreground">...</code>}
-            {session && !session.authenticated && <span className="rounded-full bg-orange-100 px-1.5 py-px text-[10px] font-bold text-orange-900">{t.anonymousSession}</span>}
-          </div>
-          <span className="whitespace-nowrap text-[11px] text-muted-foreground max-lg:hidden">{jobs.length} {t.imageCount} · {t.sessionIsolationHint}</span>
-          <div className="ml-auto flex items-center gap-1">
-            {compareState.targets.length >= 2 && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={openCompare}>
-                <GitCompareArrows size={14} />{t.compareStartSelected.replace('{n}', String(compareState.targets.length))}
-              </Button>
-            )}
-            {matrixGroups.length > 0 && (
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setMatrixGroupId(matrixGroups[0].id); setMatrixView(true) }}>
-                <LayoutGrid size={14} />{t.matrixGridTitle}
-              </Button>
-            )}
-            <Button variant="ghost" size="icon" className="size-7 shrink-0" onClick={() => { loadJobs().catch(() => undefined); loadInputs() }} title={t.refreshModels}><RefreshCw size={14} /></Button>
-          </div>
-        </div>
-
-        <ScrollArea className="min-h-0 flex-1 bg-background" ref={messagesRef}>
-          <div className="flex flex-col gap-3 p-3">
-          {sortedJobs.length === 0 && (
-            <Empty className="m-auto border-0 bg-transparent">
-              <EmptyMedia variant="icon">
-                <ImageIcon />
-              </EmptyMedia>
-              <EmptyHeader>
-                <EmptyTitle>{t.chatTitle}</EmptyTitle>
-                <EmptyDescription>{t.chatEmptyHint}</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-          {sortedJobs.map(job => {
-            const round = roundOf.get(job.job_id)
-            const lineage = lineageOf(job)
-            const initThumb = job.metadata?.init_input_id
-              ? api.inputUrl(job.metadata.init_input_id)
-              : job.metadata?.init_job_id && job.metadata?.init_filename
-                ? api.outputUrl(job.metadata.init_job_id, job.metadata.init_filename)
-                : ''
-            return (
-              <div className="flex flex-col gap-2" key={job.job_id}>
-                <div className="flex justify-end">
-                  <div className="max-w-[82%] rounded-xl border border-primary/25 bg-accent px-3 py-2.5 text-[13px] shadow-sm">
-                    <div className="mb-1.5 flex flex-col gap-0.5">
-                      <span className="text-[11px] text-muted-foreground">#{round} {t.meLabel} · {timeOf(job.created_at)}</span>
-                      <span className="text-[11px] text-muted-foreground">{modelVariantName(job.model_key, job.model_variant)} · {job.width}×{job.height} · {job.steps} steps · cfg {job.cfg_scale} · {job.sampler}{job.seed >= 0 ? ` · seed ${job.seed}` : ''}{job.video_frames > 1 ? ` · ${job.video_frames}f${job.fps ? `@${job.fps}` : ''}` : ''}</span>
-                      {lineage && <span className="text-[11px] text-muted-foreground">↳ {lineage}</span>}
-                    </div>
-                    {initThumb && <img className="mb-1.5 block max-h-[120px] max-w-[120px] rounded-lg border" src={initThumb} alt="" />}
-                    <p className="m-0 whitespace-pre-wrap break-words leading-relaxed">{job.prompt}</p>
-                    {job.negative_prompt && <p className="mt-1.5 whitespace-pre-wrap text-xs text-amber-700">− {job.negative_prompt}</p>}
-                  </div>
-                </div>
-                <div className="flex justify-start">
-                  <div className={cn(
-                    'max-w-[82%] rounded-xl border bg-card px-3 py-2.5 text-[13px] shadow-sm',
-                    job.status === 'failed' && 'border-red-300/60 bg-red-50',
-                  )}>
-                    <div className="mb-1.5 flex flex-col gap-0.5"><span className="text-[11px] text-muted-foreground">{modelVariantName(job.model_key, job.model_variant)}</span></div>
-                    {job.status === 'succeeded' && job.outputs.map(output => {
-                      const url = api.outputUrl(job.job_id, output)
-                      if (isVideoFile(output)) {
-                        return (
-                          <div className="group relative max-w-[min(420px,100%)] cursor-pointer overflow-hidden rounded-lg border bg-[#0b1220]" key={output} onClick={() => setPlayingUrl(url)} title={t.videoPlayHint}>
-                            <video className="block max-h-[280px] w-full object-contain" src={url} preload="metadata" muted />
-                            <span className="absolute inset-0 flex items-center justify-center bg-slate-900/30 text-white transition-colors group-hover:bg-slate-900/10"><Play size={22} /></span>
-                            <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-slate-900/70 px-1.5 py-px text-[10px] text-white">{t.videoBadge}</span>
-                          </div>
-                        )
-                      }
-                      return <img className="mb-1.5 block max-w-[min(420px,100%)] cursor-pointer rounded-lg border hover:border-primary" key={output} src={url} alt={job.prompt} onClick={() => reuseOutput(job, output)} title={t.continueThread} />
-                    })}
-                    {(job.status === 'queued' || job.status === 'running') && (
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <Spinner className="size-4" />
-                        <span>{job.status} · {Math.round(job.progress * 100)}%</span>
-                        <Progress max={1} value={job.progress} className="flex-1" />
-                      </div>
-                    )}
-                    {job.status === 'failed' && (
-                      <div className="flex items-start gap-2 text-red-700">
-                        <AlertTriangle size={16} />
-                        <code className="break-all text-xs leading-relaxed">{job.error || t.generationFailed}</code>
-                      </div>
-                    )}
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => reuseOutput(job, job.outputs[0])}><Wand2 size={14} />{t.continueThread}</Button>}
-                      {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => addToCompare(job, job.outputs[0])}><GitCompareArrows size={14} />{t.compareAdd}</Button>}
-                      {job.outputs[0] && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild><a href={api.outputUrl(job.job_id, job.outputs[0])} download><Download size={14} />{t.downloadOutput}</a></Button>}
-                      {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => {
-                        openInPhotoCraft(job.job_id, job.outputs[0], t.editInPhotoCraft).catch(error => toast.error(error instanceof Error ? error.message : t.generationFailed))
-                      }}><Pencil size={14} />{t.editInPhotoCraft}</Button>}
-                      {job.status === 'succeeded' && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => uploadJob(job)}><CloudUpload size={14} />{t.immichUpload}</Button>}
-                      {hasFailedUpload(job) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => retryImmich(job)}><RotateCcw size={14} />{t.immichRetry}</Button>}
-                      <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive hover:text-destructive" onClick={() => deleteJob(job)}><Trash2 size={14} />{job.outputs.some(isVideoFile) ? t.deleteVideoOutput : t.deleteOutput}</Button>
-                    </div>
-                    <ImmichUploadStatus job={job} t={t} />
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-          </div>
-        </ScrollArea>
-
-        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-        <div className="relative border-t bg-card px-3 py-2.5">
-          {supportsInit && (
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".png,.jpg,.jpeg,.webp"
-              hidden
-              onChange={e => {
-                const file = e.target.files?.[0]
-                if (file) uploadFile(file)
-                e.target.value = ''
-              }}
-            />
-          )}
-          {isVideoModel && !supportsInit && (
-            <p className="pb-1.5 text-[11px] text-muted-foreground">{t.videoNoRefHint}</p>
-          )}
-          {error && (
-            <Alert variant="destructive" className="mb-2 max-h-[60px] overflow-y-auto border-red-200 bg-red-50 py-2 text-xs">
-              <AlertTriangle />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <div className="rounded-xl border bg-card focus-within:border-ring">
-            {supportsInit && initPreviewUrl && (
-              <div className="relative mx-2.5 mt-2.5 inline-flex">
-                <img src={initPreviewUrl} alt="" className="size-16 rounded-lg border object-cover" />
-                <button className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-slate-900/55 text-white" onClick={clearSourceImage} title={t.clearImage}><X size={12} /></button>
-                <span className="absolute -bottom-1.5 left-1 rounded bg-slate-900/55 px-1 text-[9px] text-white">
-                  {payload.init_input_id ? t.uploadedImage : `${t.basedOnRound} ${roundOf.get(payload.init_job_id) ?? ''} ${t.turnWord}`}
-                </span>
-              </div>
-            )}
-            <div className="px-3 pt-2.5">
-              <label className="mb-1 block text-[11px] font-medium text-muted-foreground">{t.positivePrompt}</label>
-              <Textarea
-                value={payload.prompt}
-                onChange={e => setPayload({ ...payload, prompt: e.target.value })}
-                onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit() }}
-                placeholder={t.positivePrompt}
-                className="max-h-40 min-h-[44px] resize-none border-0 bg-transparent px-0 pt-0 shadow-none focus-visible:ring-0"
-                rows={2}
-              />
-            </div>
-            <Collapsible open={negOpen} onOpenChange={setNegOpen}>
-              <CollapsibleContent>
-                <div className="border-t px-3 pt-2">
-                  <label className="mb-1 block text-[11px] font-medium text-muted-foreground">{ig(t.negativePrompt, negativeIgnored)}</label>
-                  <Textarea
-                    value={payload.negative_prompt}
-                    onChange={e => setPayload({ ...payload, negative_prompt: e.target.value })}
-                    disabled={negativeIgnored}
-                    placeholder={negativeIgnored ? t.negativeIgnoredHint : ''}
-                    className="min-h-[44px] max-h-[160px] resize-none rounded-none border-0 bg-transparent px-0 pt-0 text-xs shadow-none focus-visible:ring-0"
-                    rows={2}
-                  />
-                </div>
-              </CollapsibleContent>
-              <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2.5">
-                {supportsInit && (
-                  <>
-                    <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                      {uploading ? <Spinner className="size-3.5" /> : <DownloadCloud size={13} className="rotate-180" />}{t.uploadImage}
-                    </Button>
-                    <PopoverTrigger asChild>
-                      <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px] text-muted-foreground"><Wand2 size={13} />{t.pickFromHistory}</Button>
-                    </PopoverTrigger>
-                  </>
-                )}
-                <CollapsibleTrigger asChild>
-                  <Button variant="ghost" size="sm" className={cn('h-7 gap-1 px-2 text-[11px] text-muted-foreground', negativeIgnored && 'opacity-55', !negOpen && payload.negative_prompt && 'text-warning')}>
-                    {ig(t.negativePrompt, negativeIgnored)}
-                    <ChevronDown size={12} className={cn('transition-transform', negOpen && 'rotate-180')} />
-                  </Button>
-                </CollapsibleTrigger>
-                <Button variant="outline" size="sm" className="ml-auto h-8 text-xs" disabled={!modelReady || !modelUsable} onClick={() => setMatrixView(true)}>
-                  <LayoutGrid size={14} />{t.matrixTitle}
-                </Button>
-                <Button
-                  className="h-8 text-xs shadow-[0_8px_20px_rgba(7,137,154,0.18)]"
-                  disabled={submitting || !modelReady || !modelUsable}
-                  onClick={submit}
-                >
-                  {submitting ? <Spinner className="size-4" /> : <Sparkles size={15} />}{submitting ? t.submitting : isVideoModel ? t.submitVideo : t.submit}
-                </Button>
-              </div>
-            </Collapsible>
-          </div>
-
-          <PopoverContent
-            onOpenAutoFocus={e => e.preventDefault()}
-            side="top"
-            align="start"
-            className="max-h-[260px] w-[min(560px,calc(100vw-3rem))] overflow-y-auto p-3.5"
-          >
-            <div className="mb-1.5 flex items-center justify-between">
-              <strong className="text-[13px]">{t.pickSourceTitle}</strong>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setPickerOpen(false)}><X size={14} />{t.closePicker}</Button>
-            </div>
-            <div className="mb-1.5 mt-2 text-[11px] font-bold text-muted-foreground">{t.recentOutputs}</div>
-            <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(78px,1fr))]">
-              {jobs.slice(0, 10).flatMap(job => job.outputs.filter(o => !isVideoFile(o)).map(output => (
-                <button key={job.job_id + output} className="flex flex-col items-center gap-1 rounded-lg border bg-secondary p-1 text-[10px] text-muted-foreground hover:border-primary" onClick={() => reuseOutput(job, output)}>
-                  <img className="h-[62px] w-full rounded object-cover" src={api.outputUrl(job.job_id, output)} alt="" />
-                  <span>#{roundOf.get(job.job_id)}</span>
-                </button>
-              )))}
-            </div>
-            <div className="mb-1.5 mt-2 text-[11px] font-bold text-muted-foreground">{t.uploadedImages}</div>
-            <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(78px,1fr))]">
-              {inputs.map(item => (
-                <button key={item.input_id} className="flex flex-col items-center gap-1 rounded-lg border bg-secondary p-1 text-[10px] text-muted-foreground hover:border-primary" onClick={() => reuseInput(item.input_id)}>
-                  <img className="h-[62px] w-full rounded object-cover" src={api.inputUrl(item.input_id)} alt="" />
-                  <span>{formatSize(item.size)}</span>
-                </button>
-              ))}
-              <button className="flex flex-col items-center gap-1 rounded-lg border bg-secondary p-1 text-[10px] text-muted-foreground hover:border-primary" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                {uploading ? <Spinner className="size-4" /> : <DownloadCloud size={18} className="rotate-180" />}
-                <span className="text-primary">{t.uploadImage}</span>
-              </button>
-            </div>
-          </PopoverContent>
-        </div>
-        </Popover>
-      </Panel>
-      </ResizablePanel>
-
-      <ResizableHandle withHandle />
-
-      {/* 右栏：任务参数检查器 */}
-      <ResizablePanel defaultSize={isMobile ? 38 : 28} minSize={isMobile ? 22 : 16}>
-      <Panel className="h-full min-h-0">
-        <div className="px-3 pt-2.5">
-          <PanelHeading className="mb-2">
-            <PanelTitle>{isVideoModel ? t.baseParamsTitle : t.imageParamsTitle}</PanelTitle>
-          </PanelHeading>
-        </div>
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="px-3 pb-3 pt-1">
         <div className={cn(
-          'rounded-lg p-2.5 text-[11px] text-muted-foreground',
+          'rounded-lg p-2.5 text-xs text-muted-foreground',
           isImg2Img ? 'bg-green-50 text-green-900' : 'bg-secondary',
         )}>
           <strong className="mb-0.5 block text-xs">{isVideoModel ? (isImg2Img ? t.img2Video : t.text2Video) : isImg2Img ? (isEditModel ? t.imageEdit : t.imageToImage) : t.textToImage}</strong>
@@ -1226,7 +865,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
             <div className="mt-2.5">
               <ParamSelect label={ig(t.highNoiseSampler, !supportsParam('high_noise_sampler', false))} value={payload.high_noise_sampler} onValueChange={value => setPayload({ ...payload, high_noise_sampler: value })} options={samplerOptions} emptyLabel={t.modelDefault} disabled={!supportsParam('high_noise_sampler', false)} />
             </div>
-            {videoDuration && <span className="mt-1 block text-[11px] text-muted-foreground">{t.videoDurationHint} {videoDuration} {t.videoSeconds}</span>}
+            {videoDuration && <span className="mt-1 block text-xs text-muted-foreground">{t.videoDurationHint} {videoDuration} {t.videoSeconds}</span>}
           </ParamSection>
         )}
         <ParamSection title={t.imageAdvancedParamsTitle}>
@@ -1313,9 +952,384 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
           </div>
         </ParamSection>
           <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t.paramsIgnoredHint}</p>
+    </>
+  )
+
+  if (matrixView) {
+    return (
+      <MatrixPage
+        models={imageModels.map(entry => ({ ref: `${entry.base.key}::${entry.variantId}`, label: entry.label }))}
+        samplerOptions={samplerOptions}
+        payload={payload}
+        t={t}
+        busy={matrixBusy}
+        groups={matrixGroups}
+        activeGroupId={matrixGroupId}
+        onSelectGroup={setMatrixGroupId}
+        onSubmit={submitMatrix}
+        onBack={() => setMatrixView(false)}
+        jobs={jobs}
+        allModels={models}
+      />
+    )
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden p-2.5 md:px-3">
+      {confirmElement}
+      <div className={cn('flex min-h-0 flex-1', !isMobile && paramsOpen && 'gap-2.5')}>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <div className="flex min-h-9 shrink-0 items-center gap-2 px-4">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <UserCircle2 size={14} className="shrink-0 text-muted-foreground" />
+            {session ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <code className="max-w-[180px] truncate text-xs text-muted-foreground">{session.user_key}</code>
+                </TooltipTrigger>
+                <TooltipContent>{session.user_key}</TooltipContent>
+              </Tooltip>
+            ) : <code className="text-xs text-muted-foreground">...</code>}
+            {session && !session.authenticated && <span className="whitespace-nowrap rounded-full bg-warning/15 px-1.5 py-px text-[10px] font-bold text-warning">{t.anonymousSession}</span>}
+            <span className="whitespace-nowrap text-xs text-muted-foreground max-lg:hidden">{jobs.length} {t.imageCount}</span>
           </div>
-        </ScrollArea>
-      </Panel>
+          <div className="ml-auto flex items-center gap-1">
+            {compareState.targets.length >= 2 && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={openCompare}>
+                <GitCompareArrows size={14} />{t.compareStartSelected.replace('{n}', String(compareState.targets.length))}
+              </Button>
+            )}
+            {matrixGroups.length > 0 && (
+              <Button variant="ghost" size="icon-sm" onClick={() => { setMatrixGroupId(matrixGroups[0].id); setMatrixView(true) }} title={t.matrixGridTitle} aria-label={t.matrixGridTitle}><LayoutGrid size={14} /></Button>
+            )}
+            <Button variant="ghost" size="icon-sm" onClick={() => { loadJobs().catch(() => undefined); loadInputs(); onRefresh() }} title={t.refreshModels} aria-label={t.refreshModels}><RefreshCw size={14} /></Button>
+            <Button variant="ghost" size="icon-sm" onClick={resetCurrentModelDefaults} title={t.resetModelDefaults} aria-label={t.resetModelDefaults}><RotateCcw size={14} /></Button>
+            <Button variant="ghost" size="icon-sm" className={cn(paramsOpen && 'bg-accent text-accent-foreground')} onClick={() => setParamsOpen(v => !v)} title={t.paramsPanelTitle} aria-label={t.paramsPanelTitle}><SlidersHorizontal size={14} /></Button>
+          </div>
+        </div>
+
+        <MessageScrollerProvider autoScroll>
+        <MessageScroller className="min-h-0 flex-1">
+          <MessageScrollerViewport className="min-h-0 flex-1 px-3 md:px-6">
+            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6 py-6">
+          {sortedJobs.length === 0 && (
+            <Empty className="m-auto border-0">
+              <EmptyMedia variant="icon">
+                <ImageIcon />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>{t.chatTitle}</EmptyTitle>
+                <EmptyDescription>{t.chatEmptyHint}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+          {sortedJobs.map(job => {
+            const round = roundOf.get(job.job_id)
+            const lineage = lineageOf(job)
+            const initThumb = job.metadata?.init_input_id
+              ? api.inputUrl(job.metadata.init_input_id)
+              : job.metadata?.init_job_id && job.metadata?.init_filename
+                ? api.outputUrl(job.metadata.init_job_id, job.metadata.init_filename)
+                : ''
+            return (
+              <Fragment key={job.job_id}>
+                <MessageScrollerItem messageId={job.job_id} scrollAnchor>
+                  <Message align="end">
+                    <MessageContent>
+                      <MessageHeader className="justify-end">
+                        #{round} {t.meLabel} · {timeOf(job.created_at)}{lineage ? ` · ↳ ${lineage}` : ''}
+                      </MessageHeader>
+                      <Bubble align="end" variant="muted">
+                        <BubbleContent>
+                          {initThumb && <img className="mb-1.5 block max-h-[120px] max-w-[120px] rounded-md border object-cover" src={initThumb} alt="" />}
+                          <p className="m-0 whitespace-pre-wrap break-words">{job.prompt}</p>
+                          {job.negative_prompt && <p className="mt-1.5 whitespace-pre-wrap text-xs opacity-70">− {job.negative_prompt}</p>}
+                        </BubbleContent>
+                      </Bubble>
+                      <MessageFooter className="justify-end font-mono text-[11px]">
+                        {modelVariantName(job.model_key, job.model_variant)} · {job.width}×{job.height} · {job.steps} steps · cfg {job.cfg_scale} · {job.sampler}{job.seed >= 0 ? ` · seed ${job.seed}` : ''}{job.video_frames > 1 ? ` · ${job.video_frames}f${job.fps ? `@${job.fps}` : ''}` : ''}
+                      </MessageFooter>
+                    </MessageContent>
+                  </Message>
+                </MessageScrollerItem>
+                <MessageScrollerItem messageId={`${job.job_id}:output`}>
+                  <Message align="start">
+                    <MessageContent>
+                      <MessageHeader>{modelVariantName(job.model_key, job.model_variant)}</MessageHeader>
+                      <Bubble align="start" variant="ghost">
+                        <BubbleContent>
+                          {job.status === 'succeeded' && job.outputs.map(output => {
+                            const url = api.outputUrl(job.job_id, output)
+                            if (isVideoFile(output)) {
+                              return (
+                                <div className="group relative max-w-[min(520px,100%)] cursor-pointer overflow-hidden rounded-lg border bg-[#0b1220]" key={output} onClick={() => setPlayingUrl(url)} title={t.videoPlayHint}>
+                                  <video className="block max-h-[320px] w-full object-contain" src={url} preload="metadata" muted />
+                                  <span className="absolute inset-0 flex items-center justify-center bg-slate-900/30 text-white transition-colors group-hover:bg-slate-900/10"><Play size={22} /></span>
+                                  <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-slate-900/70 px-1.5 py-px text-[10px] text-white">{t.videoBadge}</span>
+                                </div>
+                              )
+                            }
+                            return <img className="block max-w-[min(520px,100%)] cursor-pointer rounded-lg border hover:border-primary" key={output} src={url} alt={job.prompt} onClick={() => setPreviewUrl(url)} title={t.previewImage} />
+                          })}
+                          {(job.status === 'queued' || job.status === 'running') && (
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                              <Spinner className="size-4" />
+                              <span>{job.status} · {Math.round(job.progress * 100)}%</span>
+                              <Progress max={1} value={job.progress} className="w-40" />
+                            </div>
+                          )}
+                          {job.status === 'failed' && (
+                            <div className="flex items-start gap-2 text-destructive">
+                              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                              <code className="break-all text-xs leading-relaxed">{job.error || t.generationFailed}</code>
+                            </div>
+                          )}
+                        </BubbleContent>
+                      </Bubble>
+                      <MessageFooter className="flex-wrap gap-1">
+                        {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => reuseOutput(job, job.outputs[0])}><Wand2 size={14} />{t.continueThread}</Button>}
+                        {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => addToCompare(job, job.outputs[0])}><GitCompareArrows size={14} />{t.compareAdd}</Button>}
+                        {job.outputs[0] && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild><a href={api.outputUrl(job.job_id, job.outputs[0])} download><Download size={14} />{t.downloadOutput}</a></Button>}
+                        {job.outputs[0] && !isVideoFile(job.outputs[0]) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => {
+                          openInPhotoCraft(job.job_id, job.outputs[0], t.editInPhotoCraft).catch(error => toast.error(error instanceof Error ? error.message : t.generationFailed))
+                        }}><Pencil size={14} />{t.editInPhotoCraft}</Button>}
+                        {job.status === 'succeeded' && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => uploadJob(job)}><CloudUpload size={14} />{t.immichUpload}</Button>}
+                        {hasFailedUpload(job) && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => retryImmich(job)}><RotateCcw size={14} />{t.immichRetry}</Button>}
+                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive hover:text-destructive" onClick={() => deleteJob(job)}><Trash2 size={14} />{job.outputs.some(isVideoFile) ? t.deleteVideoOutput : t.deleteOutput}</Button>
+                        <ImmichUploadStatus job={job} t={t} />
+                      </MessageFooter>
+                    </MessageContent>
+                  </Message>
+                </MessageScrollerItem>
+              </Fragment>
+            )
+          })}
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          <MessageScrollerButton />
+        </MessageScroller>
+        </MessageScrollerProvider>
+
+        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+        <div className="relative shrink-0 px-4 pb-4 pt-1">
+          {supportsInit && (
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".png,.jpg,.jpeg,.webp"
+              hidden
+              onChange={e => {
+                const file = e.target.files?.[0]
+                if (file) uploadFile(file)
+                e.target.value = ''
+              }}
+            />
+          )}
+          {isVideoModel && !supportsInit && (
+            <p className="pb-1.5 text-xs text-muted-foreground">{t.videoNoRefHint}</p>
+          )}
+          <div className="mx-auto w-full max-w-3xl">
+            {(!modelReady || !modelUsable) && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground">
+              <span className={cn('shrink-0 rounded-full p-[3px]', dotColor.halo)}><span className={cn('block size-[7px] rounded-full', dotColor.dot)} /></span>
+              <strong className="min-w-0 truncate text-foreground">{activeModel?.name || selectedModel?.name || (modelsError ? t.modelsLoadFailed : t.noModelsConfigured)}</strong>
+              <span className="whitespace-nowrap">{modelReady ? t.modelReady : modelDownloading ? `${t.modelDownloading} ${modelProgress}%` : modelUsable ? t.modelMissing : t.chooseModelHint}</span>
+              {activeModel && <code className="min-w-0 truncate font-mono">{activeModel.source} · {activeModel.family} · {formatSize(modelSize(activeModel))}</code>}
+              {!modelReady && activeModel && (
+                <Button variant="ghost" size="xs" disabled={modelDownloading} onClick={downloadModel}>
+                  {modelDownloading ? <Spinner className="size-3.5" /> : <DownloadCloud size={13} />}
+                  {modelDownloading ? `${modelProgress}%` : t.downloadModel}
+                </Button>
+              )}
+              {modelDownloading && <Button variant="ghost" size="xs" onClick={stopModelDownload}><Square size={13} />{t.stopDownload}</Button>}
+              {(!modelReady || !modelUsable) && <Button variant="ghost" size="xs" onClick={onOpenModels}><Database size={13} />{t.openModelManagement}</Button>}
+            </div>
+            )}
+            {error && (
+              <Alert variant="destructive" className="mb-2 max-h-[60px] overflow-y-auto py-2 text-xs">
+                <AlertTriangle />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <form onSubmit={event => { event.preventDefault(); if (payload.prompt.trim()) void submit() }}>
+              <InputGroup className="rounded-2xl">
+                <InputGroupAddon align="block-start" className={cn('flex-col items-stretch gap-2', !initPreviewUrl && !negOpen && 'hidden')}>
+                  {supportsInit && initPreviewUrl && (
+                    <div className="relative inline-flex w-fit">
+                      <img src={initPreviewUrl} alt="" className="size-16 rounded-lg border object-cover" />
+                      <button type="button" className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-slate-900/55 text-white" onClick={clearSourceImage} title={t.clearImage}><X size={12} /></button>
+                      <span className="absolute -bottom-1.5 left-1 rounded bg-slate-900/55 px-1 text-[10px] text-white">
+                        {payload.init_input_id ? t.uploadedImage : `${t.basedOnRound} ${roundOf.get(payload.init_job_id) ?? ''} ${t.turnWord}`}
+                      </span>
+                    </div>
+                  )}
+                  {negOpen && (
+                    <Textarea
+                      value={payload.negative_prompt}
+                      onChange={e => setPayload({ ...payload, negative_prompt: e.target.value })}
+                      disabled={negativeIgnored}
+                      placeholder={negativeIgnored ? t.negativeIgnoredHint : t.negativePrompt}
+                      className="max-h-[140px] min-h-[40px] resize-none border-0 bg-transparent px-0 py-0 text-xs shadow-none focus-visible:ring-0"
+                      rows={2}
+                    />
+                  )}
+                </InputGroupAddon>
+                <InputGroupTextarea
+                  value={payload.prompt}
+                  onChange={e => setPayload({ ...payload, prompt: e.target.value })}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter' || e.shiftKey) return
+                    e.preventDefault()
+                    if (payload.prompt.trim() && modelReady && modelUsable && !submitting) void submit()
+                  }}
+                  placeholder={t.positivePrompt}
+                  className="max-h-40 min-h-[60px] p-3 text-sm"
+                  rows={2}
+                />
+                <InputGroupAddon align="block-end" className="flex-wrap gap-1">
+                  {supportsInit && (
+                    <InputGroupButton size="icon-sm" variant="outline" className="rounded-full" onClick={() => fileInputRef.current?.click()} disabled={uploading} aria-label={t.uploadImage} title={t.uploadImage}>
+                      {uploading ? <Spinner className="size-3.5" /> : <Plus />}
+                    </InputGroupButton>
+                  )}
+                  {supportsInit && (
+                    <PopoverTrigger asChild>
+                      <InputGroupButton size="icon-sm" variant="ghost" className="rounded-full" aria-label={t.pickFromHistory} title={t.pickFromHistory}>
+                        <Wand2 />
+                      </InputGroupButton>
+                    </PopoverTrigger>
+                  )}
+                  <InputGroupButton
+                    size="sm"
+                    variant="ghost"
+                    className={cn('gap-1 rounded-full text-muted-foreground', negativeIgnored && 'opacity-55', !negOpen && payload.negative_prompt && 'text-warning')}
+                    onClick={() => setNegOpen(v => !v)}
+                    title={t.negativePrompt}
+                  >
+                    {ig(t.negativePrompt, negativeIgnored)}
+                    <ChevronDown className={cn('transition-transform', negOpen && 'rotate-180')} />
+                  </InputGroupButton>
+                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                    <ModelPicker
+                      value={`${payload.model_key}::${payload.model_variant}`}
+                      remote={remoteImageModels}
+                      local={localImageModels}
+                      onPick={pickModelEntry}
+                      t={t}
+                      dotClass={dotColor.dot}
+                    />
+                    <InputGroupButton size="icon-sm" variant="outline" className="rounded-full" disabled={!modelReady || !modelUsable} onClick={() => setMatrixView(true)} aria-label={t.matrixTitle} title={t.matrixTitle}>
+                      <LayoutGrid />
+                    </InputGroupButton>
+                    <InputGroupButton type="submit" size="icon-sm" variant="default" className="rounded-full" disabled={submitting || !modelReady || !modelUsable} aria-label={isVideoModel ? t.submitVideo : t.submit} title={isVideoModel ? t.submitVideo : t.submit}>
+                      {submitting ? <Spinner className="size-3.5" /> : <ArrowUp />}
+                    </InputGroupButton>
+                  </div>
+                </InputGroupAddon>
+              </InputGroup>
+            </form>
+          </div>
+
+          <PopoverContent
+            onOpenAutoFocus={e => e.preventDefault()}
+            side="top"
+            align="start"
+            className="max-h-[260px] w-[min(560px,calc(100vw-3rem))] overflow-y-auto p-3.5"
+          >
+            <div className="mb-1.5 flex items-center justify-between">
+              <strong className="text-sm">{t.pickSourceTitle}</strong>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setPickerOpen(false)}><X size={14} />{t.closePicker}</Button>
+            </div>
+            <div className="mb-1.5 mt-2 text-xs font-bold text-muted-foreground">{t.recentOutputs}</div>
+            <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(78px,1fr))]">
+              {jobs.slice(0, 10).flatMap(job => job.outputs.filter(o => !isVideoFile(o)).map(output => (
+                <button key={job.job_id + output} className="flex flex-col items-center gap-1 rounded-lg border bg-secondary p-1 text-[10px] text-muted-foreground hover:border-primary" onClick={() => reuseOutput(job, output)}>
+                  <img className="h-[62px] w-full rounded object-cover" src={api.outputUrl(job.job_id, output)} alt="" />
+                  <span>#{roundOf.get(job.job_id)}</span>
+                </button>
+              )))}
+            </div>
+            <div className="mb-1.5 mt-2 text-xs font-bold text-muted-foreground">{t.uploadedImages}</div>
+            <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(78px,1fr))]">
+              {inputs.map(item => (
+                <button key={item.input_id} className="flex flex-col items-center gap-1 rounded-lg border bg-secondary p-1 text-[10px] text-muted-foreground hover:border-primary" onClick={() => reuseInput(item.input_id)}>
+                  <img className="h-[62px] w-full rounded object-cover" src={api.inputUrl(item.input_id)} alt="" />
+                  <span>{formatSize(item.size)}</span>
+                </button>
+              ))}
+              <button className="flex flex-col items-center gap-1 rounded-lg border bg-secondary p-1 text-[10px] text-muted-foreground hover:border-primary" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                {uploading ? <Spinner className="size-4" /> : <DownloadCloud size={18} className="rotate-180" />}
+                <span className="text-primary">{t.uploadImage}</span>
+              </button>
+            </div>
+          </PopoverContent>
+        </div>
+        </Popover>
+      </div>
+      {!isMobile && (
+        <div
+          className={cn(
+            'relative shrink-0 overflow-hidden transition-[width] duration-200 ease-out',
+            paramsOpen ? 'w-[340px]' : 'w-0',
+          )}
+          aria-hidden={!paramsOpen}
+          inert={!paramsOpen}
+        >
+          <aside className="flex h-full w-[340px] flex-col border-l bg-background">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-3">
+              <h2 className="truncate text-sm font-semibold">{isVideoModel ? t.baseParamsTitle : t.imageParamsTitle}</h2>
+              <Button variant="ghost" size="icon-sm" className="-mr-1.5 text-muted-foreground" onClick={() => setParamsOpen(false)} aria-label={t.closePicker}><X size={15} /></Button>
+            </div>
+            <ScrollArea className="min-h-0 flex-1">
+              <div className="px-3 pb-6 pt-3">{paramsBody}</div>
+            </ScrollArea>
+          </aside>
+        </div>
+      )}
+      </div>
+      {isMobile && (
+        <Sheet open={paramsOpen} onOpenChange={setParamsOpen}>
+          <SheetContent side="right" className="w-[min(340px,88vw)] gap-0 p-0 sm:max-w-[340px]">
+            <SheetHeader className="border-b px-4 py-3 pr-10">
+              <SheetTitle className="truncate text-sm">{isVideoModel ? t.baseParamsTitle : t.imageParamsTitle}</SheetTitle>
+              <SheetDescription className="sr-only">{t.paramsPanelTitle}</SheetDescription>
+            </SheetHeader>
+            <ScrollArea className="min-h-0 flex-1">
+              <div className="px-3 pb-6 pt-3">{paramsBody}</div>
+            </ScrollArea>
+          </SheetContent>
+        </Sheet>
+      )}
+
+      <TemplateDialog
+        open={templateDialogOpen}
+        templates={templates}
+        initialId={templateInitialId}
+        createPayload={templateCreatePayload}
+        modelOptions={imageModels.map(entry => ({ value: `${entry.base.key}::${entry.variantId}`, label: entry.label }))}
+        samplers={samplerOptions}
+        t={t}
+        onClose={() => { setTemplateDialogOpen(false); setTemplateCreatePayload(null) }}
+        onApply={applyTemplate}
+        onUpdate={updateTemplate}
+        onCreate={createTemplate}
+        onDelete={removeTemplate}
+        onSaveCurrent={openCreateTemplate}
+      />
+
+      <Dialog open={Boolean(previewUrl)} onOpenChange={open => !open && setPreviewUrl('')}>
+        <DialogContent className="w-fit max-w-[min(94vw,1400px)] border-none bg-transparent p-0 shadow-none" showCloseButton={false}>
+          <DialogTitle className="sr-only">{t.previewImage}</DialogTitle>
+          <Button
+            variant="outline"
+            size="icon"
+            className="absolute -top-10 right-0 border-white/30 bg-slate-900/60 text-white hover:bg-slate-900/80 hover:text-white"
+            onClick={() => setPreviewUrl('')}
+            title={t.closeImage}
+          ><X size={18} /></Button>
+          <img src={previewUrl} alt="" className="block max-h-[86vh] max-w-[94vw] rounded-[10px] object-contain shadow-2xl" />
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(playingUrl)} onOpenChange={open => !open && setPlayingUrl('')}>
         <DialogContent className="w-fit max-w-[min(92vw,1080px)] border-none bg-transparent p-0 shadow-none" showCloseButton={false}>
@@ -1330,8 +1344,6 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
           <video src={playingUrl} controls autoPlay playsInline className="block max-h-[82vh] max-w-[92vw] rounded-[10px] bg-black shadow-2xl" />
         </DialogContent>
       </Dialog>
-      </ResizablePanel>
-      </ResizablePanelGroup>
     </div>
   )
 }

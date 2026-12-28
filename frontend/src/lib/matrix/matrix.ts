@@ -1,4 +1,4 @@
-import type { GeneratePayload, JobRecord } from '../../api/client'
+import type { GeneratePayload, JobRecord, ModelInfo } from '../../api/client'
 
 export const MATRIX_MAX_COMBOS = 24
 export const MATRIX_GROUP_STORAGE_KEY = 'image-studio.matrix.groups'
@@ -47,6 +47,42 @@ export class MatrixError extends Error {
 function parseModelRef(ref: string): { model_key: string; model_variant: string } {
   const [key, variant = ''] = ref.split('::')
   return { model_key: key, model_variant: variant }
+}
+
+/** 模型在矩阵网格与导出图中的显示名；找不到模型时回退到 key。 */
+export function matrixModelLabel(models: ModelInfo[], key: string, variantId: string): string {
+  const model = models.find(item => item.key === key)
+  if (!model) return key
+  if (!variantId) return model.name
+  const variant = model.variants?.find(item => item.id === variantId)
+  return variant ? `${model.name} · ${variant.name}` : model.name
+}
+
+/** 模型或 variant 的 runtime.parameters.cfg_scale === false 时，CFG 固定为模型默认值。 */
+export function isCfgUnsupportedModel(models: ModelInfo[], modelRef: string): boolean {
+  const [key, variant = ''] = modelRef.split('::')
+  const base = models.find(model => model.key === key)
+  const active = variant ? base?.variants?.find(item => item.id === variant) : base
+  return (active?.runtime?.parameters?.cfg_scale ?? true) === false
+}
+
+/** 成功任务的首个非视频输出；与页面现有判断保持一致。 */
+export function matrixImageOutput(job: JobRecord | undefined): string | undefined {
+  if (!job || job.status !== 'succeeded') return undefined
+  return job.outputs.find(name => !/\.(mp4|webm|mov)$/i.test(name))
+}
+
+/** 组合种子的显示值：固定种子直接用；随机种子只认 metadata 中已解析的真实值。 */
+export function resolveCellSeed(
+  seed: number,
+  job: JobRecord | undefined,
+  filename: string | undefined,
+): number | null {
+  if (seed >= 0) return seed
+  if (!job || !filename) return null
+  const meta = job.metadata?.outputs_meta?.find(item => item.filename === filename)
+  if (meta?.seed_resolved === true && typeof meta.seed === 'number' && meta.seed >= 0) return meta.seed
+  return null
 }
 
 export const isSeedValue = (value: number) => Number.isInteger(value) && value >= -1

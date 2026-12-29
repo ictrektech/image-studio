@@ -7,7 +7,7 @@ from fastapi import APIRouter, File, HTTPException, Path, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from app.config import settings as app_settings
-from app.models import GenerateRequest, ImmichStatusResponse
+from app.models import GenerateRequest, ImmichStatusResponse, JobRecord
 from app.services.generation import cancel_job, create_job
 from app.services.immich import (
     ExchangeError,
@@ -258,6 +258,18 @@ async def job(request: Request, job_id: str):
     if not item:
         raise HTTPException(status_code=404, detail="job not found")
     return item
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_generation_job_by_id(request: Request, job_id: str, only_queued: bool = False) -> JobRecord:
+    user_key = await current_user_key(request)
+    item = load_job(user_key, job_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="job not found")
+    if item.status in ("succeeded", "failed") or (only_queued and item.status != "queued"):
+        return item
+    await cancel_job(user_key, job_id)
+    return load_job(user_key, job_id) or item
 
 
 @router.delete("/jobs/{job_id}")

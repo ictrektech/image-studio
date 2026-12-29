@@ -61,6 +61,7 @@ export interface ComputeTarget {
   profile: string
   runtime_profile: string
   image: string
+  app_version?: string
   app_model_hub_local?: boolean
   app_model_hub_nfs?: boolean
 }
@@ -79,6 +80,7 @@ export interface ComputeDeployment {
   node_name: string | null
   profile: string
   image: string
+  app_version?: string | null
   state: 'pending' | 'running' | 'failed' | 'stopping' | 'deleting' | 'stopped' | 'removed' | 'cleanup_failed'
   last_error: string | null
   compute_agent?: ComputeAgent | null
@@ -97,10 +99,21 @@ export interface ComputePreparation {
   weight_source: 'copy' | 'shared' | 'local' | null
 }
 
+export interface ComputeUpgrade {
+  deployment_id: string
+  target_kind: ComputeTarget['kind']
+  target_id: string
+  state: 'running' | 'succeeded' | 'failed'
+  phase: 'deleting' | 'creating' | null
+  new_deployment_id: string | null
+  error: string | null
+}
+
 export interface ComputeOverview {
   targets: ComputeTarget[]
   deployments: ComputeDeployment[]
   preparations: ComputePreparation[]
+  upgrades?: ComputeUpgrade[]
 }
 
 export interface ComputePlacement {
@@ -358,6 +371,8 @@ export const api = {
       `/api/v1/compute/deployments/${deployment}${action === 'remove' ? '' : `/${action}`}`,
       { method: action === 'remove' ? 'DELETE' : 'POST' },
     ),
+  upgradeCompute: (deployment: string) =>
+    request<ComputeUpgrade>(`/api/v1/compute/deployments/${deployment}/upgrade`, { method: 'POST' }),
   prepareComputeModel: (deployment: string, modelKey: string, modelVariant: string) => request<ComputePreparation>(
     `/api/v1/compute/deployments/${deployment}/models`,
     { method: 'POST', body: JSON.stringify({ model_key: modelKey, model_variant: modelVariant }) },

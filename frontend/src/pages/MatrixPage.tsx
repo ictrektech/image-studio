@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bookmark, ChevronDown, GitCompareArrows, SquareCheck, X } from 'lucide-react'
+import { Bookmark, ChevronDown, Download, GitCompareArrows, SquareCheck, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -18,9 +18,12 @@ import { messages } from '../i18n'
 import { MAX_COMPARE_TARGETS, openCompareWithTargets } from '../lib/compare/compareStore'
 import type { CompareTarget } from '../lib/compare/types'
 import {
-  expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS, MatrixError,
-  matrixCombos, matrixComboCount, matrixTemplatePayload, parseValueTokens, sameAxes, type MatrixAxes, type MatrixGroup,
+  expandMatrixPayloads, isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS, MatrixError,
+  matrixCombos, matrixComboCount, matrixImageOutput, matrixModelLabel as modelLabel, matrixTemplatePayload,
+  parseValueTokens, resolveCellSeed, sameAxes, type MatrixAxes, type MatrixGroup,
 } from '../lib/matrix/matrix'
+import { buildMatrixExportPlan } from '../lib/matrix/exportPlan'
+import MatrixExportDialog from '../components/matrix/MatrixExportDialog'
 
 type Dict = typeof messages['zh-CN']
 
@@ -35,14 +38,6 @@ const CFG_PRESETS = [1, 2, 3.5, 5, 7]
 const DEFAULT_SIZE = 512
 const MIN_SIZE = 256
 const MAX_SIZE = 2048
-
-function modelLabel(models: ModelInfo[], key: string, variantId: string): string {
-  const model = models.find(item => item.key === key)
-  if (!model) return key
-  if (!variantId) return model.name
-  const variant = model.variants?.find(item => item.id === variantId)
-  return variant ? `${model.name} · ${variant.name}` : model.name
-}
 
 function formatTime(iso: string): string {
   try {
@@ -223,6 +218,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
   const [templateOpen, setTemplateOpen] = useState(false)
   const [templateName, setTemplateName] = useState('')
   const [templateSaving, setTemplateSaving] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
 
   const selectedCount = selected.length
   const isSelected = (jobId: string, filename: string) => selected.some(
@@ -324,12 +320,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
             ? t.matrixLimit.replace('{n}', String(count)).replace('{max}', String(MATRIX_MAX_COMBOS))
             : ''
 
-  const cfgUnsupportedRefs = new Set(selectedModels.filter(ref => {
-    const [key, variant = ''] = ref.split('::')
-    const base = allModels.find(model => model.key === key)
-    const active = variant ? base?.variants?.find(item => item.id === variant) : base
-    return (active?.runtime?.parameters?.cfg_scale ?? true) === false
-  }))
+  const cfgUnsupportedRefs = new Set(selectedModels.filter(ref => isCfgUnsupportedModel(allModels, ref)))
   const cfgUnsupportedNames = [...new Set(selectedModels
     .filter(ref => cfgUnsupportedRefs.has(ref))
     .map(ref => {
@@ -345,6 +336,28 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
     && height === (activeGroup!.height || DEFAULT_SIZE)
     && (!activeGroup!.prompt || (promptText === activeGroup!.prompt && negativeText === activeGroup!.negative_prompt))
   const jobsById = useMemo(() => new Map(jobs.map(job => [job.job_id, job])), [jobs])
+  const exportPlan = useMemo(() => buildMatrixExportPlan({
+    group: activeGroup,
+    groupMatches,
+    jobsById,
+    models: allModels,
+    text: {
+      randomSeed: t.matrixRandomSeed,
+      cfgDefault: t.matrixCfgDefault,
+      submitFailed: t.matrixSubmitFailed,
+      missingJob: t.matrixMissingJob,
+      generationFailed: t.generationFailed,
+      noImage: t.matrixExportNoImage,
+      running: t.matrixExportRunning,
+    },
+  }), [activeGroup, groupMatches, jobsById, allModels, t])
+  const exportBlockedText = exportPlan.blocker === 'stale'
+    ? t.matrixExportBlockedStale
+    : exportPlan.blocker === 'running'
+      ? t.matrixExportBlockedRunning
+      : exportPlan.blocker === 'empty'
+        ? t.matrixExportBlockedEmpty
+        : ''
 
   const submit = async () => {
     if (validation) return
@@ -417,15 +430,28 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <PanelTitle className="text-xs">{t.matrixGridTitle}</PanelTitle>
           <span className="text-xs text-muted-foreground">{t.matrixPreviewHint}</span>
-          <Button
-            variant={selecting ? 'ghost' : 'outline'}
-            size="sm"
-            className="ml-auto h-7 px-2 text-xs"
-            onClick={toggleSelecting}
-          >
-            {selecting ? <X size={13} /> : <SquareCheck size={13} />}
-            {selecting ? t.matrixExitSelection : t.matrixSelectionActions}
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={Boolean(exportPlan.blocker)}
+              title={exportBlockedText || t.matrixExport}
+              onClick={() => setExportOpen(true)}
+            >
+              <Download size={13} />
+              {t.matrixExport}
+            </Button>
+            <Button
+              variant={selecting ? 'ghost' : 'outline'}
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={toggleSelecting}
+            >
+              {selecting ? <X size={13} /> : <SquareCheck size={13} />}
+              {selecting ? t.matrixExitSelection : t.matrixSelectionActions}
+            </Button>
+          </div>
         </div>
         <Dialog open={templateOpen} onOpenChange={open => !open && setTemplateOpen(false)}>
           <DialogContent className="w-[min(380px,100%)] gap-4 p-5 sm:max-w-[380px]">
@@ -447,6 +473,12 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
             </div>
           </DialogContent>
         </Dialog>
+        <MatrixExportDialog
+          open={exportOpen}
+          plan={exportPlan}
+          t={t}
+          onClose={() => setExportOpen(false)}
+        />
         {selecting && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-secondary px-2.5 py-2 text-xs">
             <SquareCheck size={14} />
@@ -488,17 +520,14 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
               const jobId = groupMatches ? activeGroup!.jobIds[index] : undefined
               const job = jobId ? jobsById.get(jobId) : undefined
               const submitFailed = groupMatches && jobId === ''
-              const output = job?.status === 'succeeded' ? job.outputs.find(name => !/\.(mp4|webm|mov)$/i.test(name)) : undefined
+              const readyJob = job?.status === 'succeeded' ? job : undefined
+              const output = matrixImageOutput(job)
               const [modelKey, modelVariant = ''] = combo.modelRef.split('::')
-              const resolvedSeed = combo.seed < 0 && job && output
-                ? job.metadata?.outputs_meta?.find(item => item.filename === output)?.seed
-                : undefined
-              const seedLabel = combo.seed >= 0
-                ? String(combo.seed)
-                : resolvedSeed != null ? String(resolvedSeed) : t.matrixRandomSeed
+              const resolvedSeed = resolveCellSeed(combo.seed, job, output)
+              const seedLabel = resolvedSeed != null ? String(resolvedSeed) : t.matrixRandomSeed
               const cfgLabel = cfgUnsupportedRefs.has(combo.modelRef)
-                ? (job ? String(job.cfg_scale) : t.matrixCfgDefault)
-                : String(combo.cfg)
+                ? (readyJob ? String(readyJob.cfg_scale) : t.matrixCfgDefault)
+                : String(readyJob?.cfg_scale ?? combo.cfg)
               const selectable = !!(job && output)
               const picked = selectable && isSelected(job.job_id, output)
               const templatePayload: Partial<GeneratePayload> | null = job && output

@@ -37,7 +37,12 @@ import {
   compareSelectedCount, consumeReuse, isPicked, MAX_COMPARE_TARGETS, openCompare, pushCompareTarget, useCompareState,
 } from '../lib/compare/compareStore'
 import MatrixPage from './MatrixPage'
-import { loadMatrixGroups, saveMatrixGroup, type MatrixAxes, type MatrixGroup } from '../lib/matrix/matrix'
+import {
+  loadMatrixGroups, matrixCombos, matrixGroupBasePayload, saveMatrixGroup,
+  type MatrixAxes, type MatrixComputeOverride, type MatrixGroup,
+} from '../lib/matrix/matrix'
+import { analyzeMatrixRun } from '../lib/matrix/runControl'
+import { createMatrixSubmissionRunner, type MatrixRunOutcome } from '../lib/matrix/submitRunner'
 
 function formatSize(bytes?: number) {
   if (!bytes) return '-'
@@ -360,6 +365,11 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const [previewUrl, setPreviewUrl] = useState('')
   const [matrixView, setMatrixView] = useState(false)
   const [matrixBusy, setMatrixBusy] = useState(false)
+  const [matrixProgress, setMatrixProgress] = useState<{ done: number; total: number } | null>(null)
+  const [matrixCancelling, setMatrixCancelling] = useState(false)
+  const matrixCancelBusyRef = useRef(false)
+  const jobsRef = useRef<JobRecord[]>(jobs)
+  const [jobsLoaded, setJobsLoaded] = useState(false)
   const [matrixGroupId, setMatrixGroupId] = useState('')
   const [matrixGroups, setMatrixGroups] = useState<MatrixGroup[]>(() => loadMatrixGroups(typeof window === 'undefined' ? null : window.localStorage))
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -603,7 +613,9 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
 
   const loadJobs = async () => {
     const data = await api.listJobs()
+    jobsRef.current = data
     setJobs(data)
+    setJobsLoaded(true)
   }
 
   const loadInputs = () => api.listInputs().then(setInputs).catch(() => undefined)
@@ -665,45 +677,120 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     }
   }
 
-  const submitMatrix = async (payloads: GeneratePayload[], axes: MatrixAxes) => {
-    setMatrixBusy(true)
-    const jobIds: string[] = []
-    let failure = ''
+  const persistMatrixGroup = (group: MatrixGroup) => {
+    const storage = typeof window === 'undefined' ? null : window.localStorage
+    setMatrixGroups(saveMatrixGroup(storage, group))
+  }
+
+  const mergeJobsIntoState = (incoming: JobRecord[]) => {
+    if (!incoming.length) return
+    const map = new Map(jobsRef.current.map(job => [job.job_id, job]))
+    for (const job of incoming) map.set(job.job_id, job)
+    const merged = [...map.values()]
+    jobsRef.current = merged
+    setJobs(merged)
+  }
+
+  const [matrixRunner] = useState(() => createMatrixSubmissionRunner({
+    generate: item => api.generate(item),
+    persistGroup: persistMatrixGroup,
+    mergeJobs: mergeJobsIntoState,
+    refreshJobs: () => loadJobs(),
+    setBusy: setMatrixBusy,
+    setProgress: setMatrixProgress,
+  }))
+
+  const notifyMatrixRun = (outcome: MatrixRunOutcome | null) => {
+    if (!outcome || outcome.stopped) return
+    if (outcome.lastError) {
+      const partial = outcome.submitted > 0 && outcome.failed > 0
+      toast.error(
+        partial ? t.matrixPartial.replace('{n}', String(outcome.submitted)) : (outcome.lastError || t.submitFailed),
+        partial ? { description: outcome.lastError } : undefined,
+      )
+    } else {
+      toast.success(t.matrixSubmitted.replace('{n}', String(outcome.submitted)))
+    }
+  }
+
+  const submitMatrix = async (base: GeneratePayload, axes: MatrixAxes) => {
+    if (matrixRunner.running) return
+    const combos = matrixCombos(axes)
+    if (!combos.length) return
+    const computeOverride: MatrixComputeOverride | undefined = compute
+      ? { deployment_id: compute.deployment_id, model_id: compute.model_id, runtime_parameters: compute.runtime_parameters || {} }
+      : undefined
+    const group: MatrixGroup = {
+      id: `matrix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+      prompt: base.prompt,
+      negative_prompt: base.negative_prompt,
+      width: base.width,
+      height: base.height,
+      axes,
+      jobIds: combos.map(() => ''),
+      attempted: combos.map(() => false),
+      basePayload: base,
+      ...(computeOverride ? { compute: computeOverride } : {}),
+    }
+    const outcome = await matrixRunner.run({
+      group,
+      indices: combos.map((_, index) => index),
+      base,
+      onActivated: () => setMatrixGroupId(group.id),
+    })
+    notifyMatrixRun(outcome)
+  }
+
+  const runMatrixIndices = async (groupId: string, indices: number[]) => {
+    if (matrixRunner.running || !indices.length) return
+    const group = matrixGroups.find(item => item.id === groupId)
+    if (!group) return
+    const outcome = await matrixRunner.run({
+      group,
+      indices,
+      base: matrixGroupBasePayload(group, payload),
+    })
+    notifyMatrixRun(outcome)
+  }
+
+  const cancelMatrixQueued = async (groupId: string) => {
+    if (matrixCancelBusyRef.current) return
+    matrixCancelBusyRef.current = true
+    setMatrixCancelling(true)
     try {
-      for (const item of payloads) {
-        const itemModelId = item.model_variant ? `${item.model_key}@${item.model_variant}` : item.model_key
-        const placement = compute && compute.model_id === itemModelId ? compute : undefined
-        try {
-          const job = await api.generate({ ...item, ...placement?.runtime_parameters, compute_deployment_id: placement?.deployment_id || '' })
-          jobIds.push(job.job_id)
-        } catch (e: any) {
-          failure = e?.message || t.submitFailed
-          jobIds.push('')
+      const stopDone = matrixRunner.requestStop()
+      if (stopDone) await stopDone
+      const jobsById = new Map(jobsRef.current.map(job => [job.job_id, job]))
+      const storage = typeof window === 'undefined' ? null : window.localStorage
+      const group = loadMatrixGroups(storage).find(item => item.id === groupId)
+        || matrixGroups.find(item => item.id === groupId)
+      if (!group) return
+      const targetIndices = analyzeMatrixRun(group, jobsById, true).targets['cancel-queued']
+      const queuedJobIds = targetIndices.map(index => group.jobIds[index]).filter(Boolean)
+      const settled = await Promise.allSettled(queuedJobIds.map(jobId => api.cancelJob(jobId, true)))
+      let okCount = 0
+      let failedCount = 0
+      const updatedJobs: JobRecord[] = []
+      for (const result of settled) {
+        if (result.status === 'fulfilled' && result.value.status !== 'queued') {
+          okCount += 1
+          updatedJobs.push(result.value)
+        } else {
+          failedCount += 1
         }
       }
-    } finally {
-      setMatrixBusy(false)
-    }
-    const submitted = jobIds.filter(Boolean).length
-    if (submitted) {
-      const group: MatrixGroup = {
-        id: `matrix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-        createdAt: new Date().toISOString(),
-        prompt: payloads[0]?.prompt ?? payload.prompt,
-        negative_prompt: payloads[0]?.negative_prompt ?? payload.negative_prompt,
-        width: payloads[0]?.width ?? payload.width,
-        height: payloads[0]?.height ?? payload.height,
-        axes,
-        jobIds,
+      mergeJobsIntoState(updatedJobs)
+      if (failedCount > 0) {
+        toast.error(t.matrixCancelFailed.replace('{n}', String(failedCount)))
+      } else if (okCount > 0) {
+        toast.success(t.matrixCancelDone.replace('{n}', String(okCount)))
+      } else if (stopDone) {
+        toast.info(t.matrixStoppedSubmit)
       }
-      setMatrixGroups(saveMatrixGroup(typeof window === 'undefined' ? null : window.localStorage, group))
-      setMatrixGroupId(group.id)
-      await loadJobs().catch(() => undefined)
-    }
-    if (failure) {
-      toast.error(submitted ? t.matrixPartial.replace('{n}', String(submitted)) : failure, submitted ? { description: failure } : undefined)
-    } else {
-      toast.success(t.matrixSubmitted.replace('{n}', String(submitted)))
+    } finally {
+      matrixCancelBusyRef.current = false
+      setMatrixCancelling(false)
     }
   }
 
@@ -966,10 +1053,15 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
         payload={payload}
         t={t}
         busy={matrixBusy}
+        progress={matrixProgress}
+        cancelling={matrixCancelling}
+        jobsLoaded={jobsLoaded}
         groups={matrixGroups}
         activeGroupId={matrixGroupId}
         onSelectGroup={setMatrixGroupId}
         onSubmit={submitMatrix}
+        onRunIndices={runMatrixIndices}
+        onCancelQueued={cancelMatrixQueued}
         onBack={() => setMatrixView(false)}
         jobs={jobs}
         allModels={models}

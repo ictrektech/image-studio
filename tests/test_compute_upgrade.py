@@ -3,11 +3,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
 from app.config import settings
+from app.models import JobRecord
 from app.routers import compute
 
 OLD_IMAGE = "registry.example.test/ictrek/image-studio-backend:thor_20261223"
@@ -566,6 +568,164 @@ class ComputeAppVersionTests(unittest.TestCase):
             self.assertFalse(any(m == "POST" and u == "backend-deployments" for m, u in calls))
 
         asyncio.run(run())
+
+
+class ComputeRegistrationReconcileTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for patcher in (
+            patch.object(settings, "data_dir", Path(self._tmp.name)),
+            patch.object(settings, "scheduler_url", "http://scheduler.test/api/v1"),
+            patch.object(settings, "scheduler_token", "token"),
+        ):
+            value = patcher.start()
+            self.addCleanup(patcher.stop)
+        compute._pending.clear()
+        compute._changing.clear()
+        compute._retry_after.clear()
+        compute._upgrading_targets.clear()
+        compute._upgrade_tasks.clear()
+        compute._version_cache.clear()
+
+    def test_overview_and_placements_rebuild_registration_from_controller_binding(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        deployment_id = "c" * 32
+        dep = {
+            "id": deployment_id, "app_id": compute.APP_ID, "target_kind": "ssh", "target_id": "node-thor",
+            "profile": "thor", "image": "registry.example.test/ictrek/image-studio-backend:thor_20261223",
+            "state": "running", "last_error": None, "endpoint": "http://worker.test", "weight_reconfiguring": False,
+            "config": {"mode": compute.WORKER_MODE, "profile": "thor"},
+        }
+        compute._atomic(compute._preparation_path(deployment_id, "sd-turbo"), {
+            "deployment_id": deployment_id, "model_id": "sd-turbo", "state": "failed", "phase": "source_check",
+            "error": "BACKEND_MODEL_BINDING_CONFLICT", "executor_id": None, "node_id": "compute-thor",
+            "runtime_profile": "thor", "source_revision": "rev-1", "weight_source": "shared",
+            "received_bytes": 0, "total_bytes": 0,
+        })
+
+        async def fake_request(client, method, url, **kwargs):
+            if url == "managed-nodes":
+                return {"items": [], "cluster_nodes": []}
+            if url.startswith("backend-deployment-access/"):
+                return {"targets": [], "repositories": [], "images": {}}
+            if url == "backend-deployments":
+                return {"items": [dep]}
+            if url == f"backend-deployments/{deployment_id}/models":
+                return {"items": [{"model_id": "sd-turbo", "executor_id": "exec-new",
+                                   "node_id": "compute-thor", "profile": "thor"}]}
+            raise AssertionError(url)
+
+        catalog = {"jetson-thor": {"image": dep["image"], "profile": "thor"}}
+        with (
+            patch.dict("os.environ", {"IMAGE_STUDIO_BACKEND_IMAGES": json.dumps(catalog)}),
+            patch.object(compute, "deployment_request", side_effect=fake_request),
+            patch.object(compute, "_worker_app_version", new=AsyncMock(return_value=None)),
+        ):
+            overview = asyncio.run(compute.compute_overview())
+            prepared = next(p for p in overview["preparations"] if p["model_id"] == "sd-turbo")
+            self.assertEqual(prepared["state"], "registered")
+            self.assertIsNone(prepared["error"])
+
+            registered_path = compute._preparation_path(deployment_id, "sd-turbo").with_suffix(".registered")
+            saved = json.loads(registered_path.read_text())
+            self.assertEqual(saved["executor_id"], "exec-new")
+            self.assertEqual(saved["source_revision"], "rev-1")
+            self.assertEqual(saved["weight_source"], "shared")
+            self.assertEqual(saved["runtime_profile"], "thor")
+            self.assertEqual(saved["model_parameters"], {"policy": "direct"})
+            self.assertEqual(saved["model_limits"], {})
+
+            app = FastAPI()
+            app.include_router(compute.placement_router)
+            with (
+                patch("app.services.session.verify_vos_identity", new=AsyncMock(return_value=True)),
+                TestClient(app) as client,
+            ):
+                resp = client.get("/api/v1/compute/placements", headers={"Authorization": "Bearer vos"})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            self.assertEqual(len(resp.json()), 1)
+            self.assertEqual(resp.json()[0]["deployment_id"], deployment_id)
+            self.assertEqual(resp.json()[0]["executor_id"], "exec-new")
+            self.assertIsNone(resp.json()[0]["has_reference"])
+
+    def test_reconcile_inherits_calibration_from_same_node_and_profile(self):
+        from app.services.scheduler import RUNTIME_PARAMETER_FIELDS, validate_remote_job
+
+        old_deployment = "a" * 32
+        deployment_id = "c" * 32
+        limits = {
+            "width": 1024, "height": 1024, "steps": 50, "batch_count": 1,
+            "video_frames": 0, "prompt_characters": 4000, "negative_prompt_characters": 4000,
+            "hires_width": 0, "hires_height": 0, "hires_steps": 0, "reference_allowed": True,
+        }
+        compute._atomic(compute._preparation_path(old_deployment, "sd-turbo").with_suffix(".registered"), {
+            "deployment_id": old_deployment, "model_id": "sd-turbo", "state": "registered",
+            "executor_id": "exec-old", "node_id": "compute-thor", "runtime_profile": "thor",
+            "model_limits": limits, "model_parameters": {"policy": "application"},
+        })
+        compute._atomic(compute._preparation_path(deployment_id, "sd-turbo"), {
+            "deployment_id": deployment_id, "model_id": "sd-turbo", "state": "failed",
+            "error": "BACKEND_MODEL_BINDING_CONFLICT", "node_id": "thor", "runtime_profile": "thor",
+            "model_limits": {}, "model_parameters": {},
+        })
+        dep = {"id": deployment_id, "target_id": "thor", "config": {"profile": "thor"}}
+        compute._reconcile_registrations({deployment_id: {"sd-turbo": "exec-new"}}, [dep])
+
+        saved = json.loads(compute._preparation_path(deployment_id, "sd-turbo").with_suffix(".registered").read_text())
+        self.assertEqual(saved["executor_id"], "exec-new")
+        self.assertEqual(saved["model_parameters"], {"policy": "application"})
+        self.assertEqual(saved["model_limits"], limits)
+
+        job = SimpleNamespace(
+            metadata={}, prompt="a cup", negative_prompt="", width=512, height=512,
+            steps=10, batch_count=1, video_frames=0, hires=False, hires_width=0,
+            hires_height=0, hires_steps=0, init_input_id=None, init_job_id=None,
+            **{field: JobRecord.model_fields[field].default for field in RUNTIME_PARAMETER_FIELDS},
+        )
+        validate_remote_job(job, saved["model_limits"], saved["model_parameters"])
+
+    def test_reconcile_repairs_existing_binding_with_empty_calibration(self):
+        deployment_id = "e" * 32
+        path = compute._preparation_path(deployment_id, "sd-turbo")
+        broken = {
+            "deployment_id": deployment_id, "model_id": "sd-turbo", "state": "registered",
+            "executor_id": "exec-new", "node_id": "thor", "runtime_profile": "thor",
+            "model_limits": {}, "model_parameters": {},
+        }
+        compute._atomic(path.with_suffix(".registered"), broken)
+        compute._atomic(path, {**broken, "state": "failed", "error": "BACKEND_MODEL_BINDING_CONFLICT"})
+
+        compute._reconcile_registrations({deployment_id: {"sd-turbo": "exec-new"}}, [])
+
+        registered = json.loads(path.with_suffix(".registered").read_text())
+        current = json.loads(path.read_text())
+        self.assertEqual(registered["model_parameters"], {"policy": "direct"})
+        self.assertEqual(current["model_parameters"], {"policy": "direct"})
+        self.assertEqual(current["state"], "registered")
+
+    def test_schedule_model_skips_bound_binding_and_respects_disabled(self):
+        deployment_id = "d" * 32
+        dep = {"id": deployment_id}
+        path = compute._preparation_path(deployment_id, "sd-turbo")
+        compute._atomic(path.with_suffix(".registered"), {
+            "deployment_id": deployment_id, "model_id": "sd-turbo", "state": "registered",
+            "executor_id": "exec-new", "source_revision": "outdated-revision",
+        })
+        with (
+            patch.object(compute, "_enqueue") as enqueue,
+            patch.object(compute, "bundle_revision", return_value="rev-now"),
+        ):
+            self.assertFalse(compute._schedule_model(dep, {"sd-turbo": "exec-new"}, "nfs", {}, "sd-turbo", ""))
+            enqueue.assert_not_called()
+            self.assertTrue(compute._schedule_model(dep, {"sd-turbo": "exec-old"}, "nfs", {}, "sd-turbo", ""))
+            enqueue.assert_called_once()
+
+        compute._atomic(path.with_suffix(".disabled"), {"model_id": "sd-turbo"})
+        compute._reconcile_registrations({deployment_id: {"sd-turbo": "exec-other"}}, [dep])
+        self.assertEqual(json.loads(path.with_suffix(".registered").read_text())["executor_id"], "exec-new")
 
 
 if __name__ == "__main__":

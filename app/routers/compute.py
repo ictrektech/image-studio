@@ -249,13 +249,6 @@ def _upgrade_path(deployment_id: str) -> Path:
     return _upgrades_dir() / f"{deployment_id}.json"
 
 
-def _read_registered(deployment_id: str, model_id: str) -> dict:
-    try:
-        return json.loads(_preparation_path(deployment_id, model_id).with_suffix(".registered").read_text())
-    except (OSError, ValueError):
-        return {}
-
-
 def registered_compute_model(deployment_id: str, model_id: str) -> dict:
     path = _preparation_path(deployment_id, model_id).with_suffix(".registered")
     try:
@@ -277,6 +270,88 @@ async def _ready_models(client: httpx.AsyncClient, deployment_id: str) -> dict[s
     return {row["model_id"]: row["executor_id"] for row in data["items"]}
 
 
+def _node_key(value: object) -> str:
+    return str(value or "").removeprefix("compute-")
+
+
+def _valid_calibration(limits: object, parameters: object) -> bool:
+    return (limits is None or isinstance(limits, dict)) and isinstance(parameters, dict) and bool(parameters)
+
+
+def _reconcile_registrations(ready: dict[str, dict[str, str]], running_rows: list[dict]) -> None:
+    """Align local registration receipts with bindings already active in the controller.
+
+    The controller derives executor_id from the current deployment configuration. A stored
+    binding made with an older configuration cannot be re-registered (BACKEND_MODEL_BINDING_CONFLICT),
+    so trust the controller's active executor_id and rebuild the local receipt from available metadata.
+    """
+    profiles = {row["id"]: row.get("config", {}).get("profile") or "" for row in running_rows}
+    targets = {row["id"]: row.get("target_id") or "" for row in running_rows}
+    calibrated = []
+    for file in _preparations().glob("*.registered"):
+        try:
+            row = json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+        if _valid_calibration(row.get("model_limits"), row.get("model_parameters")):
+            calibrated.append(row)
+    for deployment_id, models in ready.items():
+        for model_id, executor_id in models.items():
+            key = (deployment_id, model_id)
+            if key in _pending:
+                continue
+            path = _preparation_path(deployment_id, model_id)
+            registered_path = path.with_suffix(".registered")
+            if registered_path.with_suffix(".disabled").exists():
+                continue
+            try:
+                registered = json.loads(registered_path.read_text()) if registered_path.exists() else {}
+                current = json.loads(path.read_text()) if path.exists() else {}
+            except (OSError, ValueError):
+                registered, current = {}, {}
+            base = registered or current or {}
+            limits, parameters = base.get("model_limits") or {}, base.get("model_parameters")
+            if not _valid_calibration(limits, parameters):
+                node_id = base.get("node_id") or targets.get(deployment_id) or ""
+                runtime_profile = base.get("runtime_profile") or profiles.get(deployment_id) or ""
+                limits, parameters = {}, {"policy": "direct"}
+                for row in calibrated:
+                    if (row.get("model_id") == model_id
+                            and _node_key(row.get("node_id")) == _node_key(node_id)
+                            and row.get("runtime_profile") == runtime_profile):
+                        limits, parameters = row.get("model_limits") or {}, row["model_parameters"]
+                        break
+            if (registered.get("executor_id") == executor_id
+                    and registered.get("state") == "registered"
+                    and _valid_calibration(registered.get("model_limits"), registered.get("model_parameters"))):
+                if current.get("state") in ("failed", "interrupted"):
+                    current.update(state="registered", phase=None, error=None, executor_id=executor_id,
+                                   model_limits=limits, model_parameters=parameters)
+                    _atomic(path, current)
+                continue
+            model_key, _, variant = model_id.partition("@")
+            try:
+                source_revision = base.get("source_revision") or bundle_revision(model_key, variant)
+            except (OSError, KeyError, ValueError):
+                source_revision = base.get("source_revision") or ""
+            record = {
+                "deployment_id": deployment_id, "model_id": model_id,
+                "state": "registered", "phase": None, "error": None,
+                "executor_id": executor_id,
+                "node_id": base.get("node_id") or targets.get(deployment_id) or "",
+                "runtime_profile": base.get("runtime_profile") or profiles.get(deployment_id) or "",
+                "source_revision": source_revision,
+                "weight_source": base.get("weight_source"),
+                "model_limits": limits,
+                "model_parameters": parameters,
+                "received_bytes": base.get("received_bytes", 0),
+                "total_bytes": base.get("total_bytes", 0),
+                "transfer_id": base.get("transfer_id"),
+            }
+            _atomic(path, record)
+            _atomic(registered_path, record)
+
+
 @placement_router.get("/placements", response_model=list[ModelPlacement])
 async def compute_placements(authorization: str = Header(default="")):
     from app.services.session import verify_vos_identity
@@ -286,9 +361,6 @@ async def compute_placements(authorization: str = Header(default="")):
         raise HTTPException(401, "COMPUTE_VOS_LOGIN_REQUIRED")
     if not _catalog():
         return []
-    registrations = [json.loads(file.read_text()) for file in _preparations().glob("*.registered")]
-    if not registrations:
-        return []
     async with deployment_client() as client:
         data = await deployment_request(client, "GET", "backend-deployments")
         try:
@@ -296,9 +368,13 @@ async def compute_placements(authorization: str = Header(default="")):
         except HTTPException:
             inventory = {}
         running = {row["id"]: row for row in data["items"] if row["app_id"] == APP_ID and row["state"] == "running"
-                   and row.get("endpoint") and not row.get("weight_reconfiguring")}
-        candidate_ids = set(running) & {row["deployment_id"] for row in registrations}
-        ready = dict(zip(candidate_ids, await asyncio.gather(*(_ready_models(client, key) for key in candidate_ids))))
+                   and row.get("endpoint") and not row.get("weight_reconfiguring") and not row.get("last_error")}
+        ready = dict(zip(running, await asyncio.gather(*(_ready_models(client, key) for key in running))))
+    _reconcile_registrations(ready, list(running.values()))
+    registrations = [json.loads(file.read_text()) for file in _preparations().glob("*.registered")]
+    if not registrations:
+        return []
+    candidate_ids = set(running)
     names = _node_names(inventory)
     return [
         {
@@ -354,6 +430,7 @@ async def compute_overview():
                    and row.get("state") == "running" and row.get("endpoint")
                    and not row.get("weight_reconfiguring") and not row.get("last_error")]
         ready = dict(zip(running, await asyncio.gather(*(_ready_models(client, key) for key in running))))
+    _reconcile_registrations(ready, [row for row in result["items"] if row["id"] in running])
     names = _node_names(inventory)
     target_images = {(row["kind"], row["node_id"]): row["image"] for row in targets}
     visible_rows = [row for row in result["items"] if row.get("app_id") == APP_ID and row.get("config", {}).get("mode") == WORKER_MODE]
@@ -374,17 +451,6 @@ async def compute_overview():
         if record["deployment_id"] in visible:
             key = (record["deployment_id"], record["model_id"])
             ready_for_dep = ready.get(record["deployment_id"], {})
-            if key not in _pending and record["model_id"] in ready_for_dep and record["state"] in ("failed", "interrupted"):
-                registered = _read_registered(record["deployment_id"], record["model_id"])
-                record.update(
-                    state="registered", phase=None, error=None,
-                    executor_id=ready_for_dep[record["model_id"]],
-                    node_id=record.get("node_id") or registered.get("node_id"),
-                    model_limits=record.get("model_limits") or registered.get("model_limits"),
-                    model_parameters=record.get("model_parameters") or registered.get("model_parameters"),
-                    weight_source=record.get("weight_source") or registered.get("weight_source"),
-                )
-                _atomic(path, record)
             if record["state"] == "transferring" and key not in _pending:
                 record.update(state="interrupted", error="COMPUTE_TRANSFER_INTERRUPTED")
             if record["state"] == "registered" and record["model_id"] not in ready_for_dep:
@@ -566,6 +632,7 @@ async def _reconcile() -> None:
                 mode = hub.get("configured_transport", hub["weight_transport"])
                 if mode in {"nfs", "local"} and (hub["state"] != "ready" or hub["weight_transport"] != mode):
                     continue
+                _reconcile_registrations({key: ready}, [deployment])
                 models = await target_models(client, path) if mode == "local" else {}
                 candidates = [
                     (model.key, variant)
@@ -605,8 +672,8 @@ def _schedule_model(deployment: dict, ready: dict[str, str], mode: str,
             return False
     except (OSError, KeyError, ValueError):
         return False
-    if (ready.get(model_id) and record.get("source_revision") == revision
-        and record.get("weight_source") == {"nfs": "shared", "local": "local"}.get(mode, "copy")):
+    bound = ready.get(model_id)
+    if bound and record.get("executor_id") == bound and record.get("state") == "registered":
         return False
     _enqueue(deployment, PrepareModelRequest(model_key=key, model_variant=variant),
              automatic=True, source_revision=revision)

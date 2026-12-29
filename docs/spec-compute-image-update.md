@@ -149,7 +149,14 @@ bun run build
 - Given 后端升级过程中再次收到同 deployment 的 upgrade 请求，Then 返回 409 `COMPUTE_UPGRADE_BUSY`。
 - Given 旧部署有活跃任务（控制器返回 `BACKEND_TASKS_ACTIVE`），When 升级执行 DELETE 失败，Then upgrade 记为 `failed` 且 `error="BACKEND_TASKS_ACTIVE"`，旧部署保留不删、不创建新部署，前端显示「存在活跃任务」提示。
 
-### FR-4 总览自愈与 reconcile 条件收紧
+### FR-4 总览自愈、绑定对账与 reconcile 条件收紧
+
+- 控制器绑定对账 `_reconcile_registrations(ready, running_rows)` 在 `compute_overview`、`compute_placements` 和 `_reconcile` 中调用，不增加额外 HTTP 请求：
+  - 对控制器 `GET .../models` 中每个已激活绑定，若本地 `.registered` 缺失或其 `executor_id` 与控制器不一致，且不在 `_pending`、无 `.disabled` 标记，则以控制器当前 `executor_id` 为准重建 `.registered` 与 `.json`，沿用本地 `source_revision`、`weight_source`，并补齐 `node_id`、`runtime_profile`。
+  - 校准回执不得为空字典：优先沿用当前记录的合法 `model_limits`/`model_parameters`；否则从同一 `(node_id, model_id, runtime_profile)` 的旧 `.registered`（`node_id` 忽略 `compute-` 前缀）继承合法校准回执；仍无合法回执时使用未校准兜底 `model_limits: {}`、`model_parameters: {"policy": "direct"}`，使 placements 返回空 `runtime_parameters` 与 `has_reference: null`，避免提交时触发 `Runtime parameters are not calibrated for this model`。
+  - `.registered` 与控制器 `executor_id` 一致但校准回执非法时，按上述规则修复 `.registered` 和 `.json`；仅 `.json` 为 `failed`/`interrupted` 时，把 `.json` 修正为 `registered`。
+  - 手动删除模型产生的 `.disabled` 标记不会被动账覆盖。
+- `_schedule_model` 优先核对控制器绑定：当 `ready[model_id] == .registered.executor_id` 且 `.registered.state == "registered"` 时直接跳过，不再因 `source_revision` 或 `weight_source` 差异重传（控制器不允许在不改变 `executor_id` 的情况下重新登记旧绑定）。控制器未绑定或 `executor_id` 不一致时仍走原有重传逻辑。
 
 - Given 本地 `.json` 为 `state="failed"` 或 `"interrupted"`，该模型不在本进程 `_pending` 中，且控制器 `_ready_models` 已返回该 `model_id`，When 调 `compute_overview`，Then 返回给前端的该 preparation 为 `state="registered"`、`phase=None`、`error=None`、`executor_id` 取控制器返回值，并把磁盘 `.json` 同步修正为 `registered`。
 - Given `compute_overview` 计算 `ready` 时，仅对 `app_id == APP_ID` 且 `state == "running"`、`endpoint` 非空、`last_error` 为空、`weight_reconfiguring` 为假的部署查询 `_ready_models`。

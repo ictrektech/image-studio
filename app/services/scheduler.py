@@ -233,6 +233,12 @@ async def request_cancel(user_key: str, job_id: str) -> bool:
     for _ in range(12):
         state = await _controller("GET", f"/tasks/{task_id}")
         if state["status"] in {"cancelled", "succeeded", "failed"}:
+            if state["status"] == "cancelled":
+                # 只在控制器确认取消时打标；succeeded/failed 由 _outbox 与执行端落盘。
+                current = load_job(user_key, job_id)
+                if current is not None:
+                    current.metadata["cancelled"] = True
+                    save_job(current)
             return True
         await asyncio.sleep(1)
     raise HTTPException(409, "任务尚未确认停止，已保留任务与输出，请稍后重试")

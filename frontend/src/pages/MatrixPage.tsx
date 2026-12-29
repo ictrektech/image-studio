@@ -18,10 +18,11 @@ import { messages } from '../i18n'
 import { MAX_COMPARE_TARGETS, openCompareWithTargets } from '../lib/compare/compareStore'
 import type { CompareTarget } from '../lib/compare/types'
 import {
-  expandMatrixPayloads, isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS, MatrixError,
+  isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS,
   matrixCombos, matrixComboCount, matrixImageOutput, matrixModelLabel as modelLabel, matrixTemplatePayload,
   parseValueTokens, resolveCellSeed, sameAxes, type MatrixAxes, type MatrixGroup,
 } from '../lib/matrix/matrix'
+import { analyzeMatrixRun, isJobCancelled, type MatrixRunAction } from '../lib/matrix/runControl'
 import { buildMatrixExportPlan } from '../lib/matrix/exportPlan'
 import MatrixExportDialog from '../components/matrix/MatrixExportDialog'
 
@@ -188,16 +189,21 @@ function NumberChips({ values, onChange, presets, placeholder, validate, t }: {
   )
 }
 
-export default function MatrixPage({ models, samplerOptions, payload, t, busy, groups, activeGroupId, onSelectGroup, onSubmit, onBack, jobs, allModels }: {
+export default function MatrixPage({ models, samplerOptions, payload, t, busy, progress, cancelling, jobsLoaded, groups, activeGroupId, onSelectGroup, onSubmit, onRunIndices, onCancelQueued, onBack, jobs, allModels }: {
   models: MatrixModelOption[]
   samplerOptions: string[]
   payload: GeneratePayload
   t: Dict
   busy: boolean
+  progress: { done: number; total: number } | null
+  cancelling: boolean
+  jobsLoaded: boolean
   groups: MatrixGroup[]
   activeGroupId: string
   onSelectGroup: (id: string) => void
-  onSubmit: (payloads: GeneratePayload[], axes: MatrixAxes) => Promise<void>
+  onSubmit: (base: GeneratePayload, axes: MatrixAxes) => Promise<void>
+  onRunIndices: (groupId: string, indices: number[]) => Promise<void>
+  onCancelQueued: (groupId: string) => Promise<void>
   onBack: () => void
   jobs: JobRecord[]
   allModels: ModelInfo[]
@@ -219,6 +225,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
   const [templateName, setTemplateName] = useState('')
   const [templateSaving, setTemplateSaving] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [confirmRunAction, setConfirmRunAction] = useState<MatrixRunAction | null>(null)
 
   const selectedCount = selected.length
   const isSelected = (jobId: string, filename: string) => selected.some(
@@ -349,6 +356,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
       generationFailed: t.generationFailed,
       noImage: t.matrixExportNoImage,
       running: t.matrixExportRunning,
+      cancelled: t.matrixStateCancelled,
     },
   }), [activeGroup, groupMatches, jobsById, allModels, t])
   const exportBlockedText = exportPlan.blocker === 'stale'
@@ -359,17 +367,69 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
         ? t.matrixExportBlockedEmpty
         : ''
 
+  const runAnalysis = useMemo(
+    () => analyzeMatrixRun(activeGroup, jobsById, jobsLoaded),
+    [activeGroup, jobsById, jobsLoaded],
+  )
+  const runBusy = busy || cancelling
+  const cancelQueuedEnabled = !cancelling && (busy || runAnalysis.targets['cancel-queued'].length > 0)
+  const runSummaryText = useMemo(() => {
+    if (!activeGroup) return ''
+    const counts = runAnalysis.counts
+    const total = Object.values(counts).reduce((sum, value) => sum + value, 0)
+    const parts: string[] = []
+    const pushPart = (label: string, value: number) => { if (value > 0) parts.push(`${label} ${value}`) }
+    pushPart(t.matrixLabelSucceeded, counts.succeeded)
+    pushPart(t.matrixLabelFailed, counts.failed + counts['submit-failed'])
+    pushPart(t.matrixStateCancelled, counts.cancelled)
+    pushPart(t.matrixLabelQueued, counts.queued)
+    pushPart(t.matrixLabelRunning, counts.running)
+    pushPart(t.matrixStateUnsubmitted, counts.unsubmitted)
+    return [t.matrixRunTotal.replace('{n}', String(total)), ...parts].join(' · ')
+  }, [activeGroup, runAnalysis, t])
+
+  const runActionDialogContent = (() => {
+    if (confirmRunAction === 'resume') {
+      return {
+        title: t.matrixConfirmResumeTitle,
+        body: t.matrixConfirmResumeBody.replace('{n}', String(runAnalysis.targets.resume.length)),
+        confirmLabel: t.matrixResume,
+      }
+    }
+    if (confirmRunAction === 'retry-failed') {
+      return {
+        title: t.matrixConfirmRetryTitle,
+        body: t.matrixConfirmRetryBody.replace('{n}', String(runAnalysis.targets['retry-failed'].length)),
+        confirmLabel: t.matrixRetryFailed,
+      }
+    }
+    if (confirmRunAction === 'cancel-queued') {
+      return {
+        title: t.matrixConfirmCancelTitle,
+        body: t.matrixConfirmCancelBody
+          .replace('{n}', String(runAnalysis.targets['cancel-queued'].length))
+          .replace('{u}', String(runAnalysis.counts.unsubmitted))
+          .replace('{r}', String(runAnalysis.counts.running)),
+        confirmLabel: t.matrixCancelQueued,
+      }
+    }
+    return null
+  })()
+
+  const executeRunAction = async (action: MatrixRunAction) => {
+    if (!activeGroup) return
+    setConfirmRunAction(null)
+    if (action === 'cancel-queued') {
+      await onCancelQueued(activeGroup.id)
+    } else {
+      await onRunIndices(activeGroup.id, runAnalysis.targets[action])
+    }
+  }
+
   const submit = async () => {
     if (validation) return
-    let payloads: GeneratePayload[]
-    try {
-      payloads = expandMatrixPayloads({ ...payload, prompt: promptText, negative_prompt: negativeText, width, height }, axes)
-    } catch (e) {
-      setError(e instanceof MatrixError ? t.matrixEmpty : t.submitFailed)
-      return
-    }
     setError('')
-    await onSubmit(payloads, axes)
+    await onSubmit({ ...payload, prompt: promptText, negative_prompt: negativeText, width, height }, axes)
   }
 
   return (
@@ -479,6 +539,62 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
           t={t}
           onClose={() => setExportOpen(false)}
         />
+        {activeGroup && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border bg-secondary/60 px-2.5 py-2 text-xs">
+            <span className="mr-auto text-muted-foreground">{runSummaryText}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={runBusy || runAnalysis.targets.resume.length === 0}
+              onClick={() => setConfirmRunAction('resume')}
+            >
+              {t.matrixResume}{runAnalysis.targets.resume.length > 0 ? ` (${runAnalysis.targets.resume.length})` : ''}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={runBusy || runAnalysis.targets['retry-failed'].length === 0}
+              onClick={() => setConfirmRunAction('retry-failed')}
+            >
+              {t.matrixRetryFailed}{runAnalysis.targets['retry-failed'].length > 0 ? ` (${runAnalysis.targets['retry-failed'].length})` : ''}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs text-destructive"
+              disabled={!cancelQueuedEnabled}
+              onClick={() => setConfirmRunAction('cancel-queued')}
+            >
+              {cancelling ? <Spinner className="size-3.5" /> : null}
+              {t.matrixCancelQueued}{runAnalysis.targets['cancel-queued'].length > 0 ? ` (${runAnalysis.targets['cancel-queued'].length})` : ''}
+            </Button>
+            {busy && progress && (
+              <span className="w-full text-right text-xs text-muted-foreground">
+                {t.matrixActionProgress.replace('{done}', String(progress.done)).replace('{total}', String(progress.total))}
+              </span>
+            )}
+          </div>
+        )}
+        <Dialog open={confirmRunAction !== null} onOpenChange={open => { if (!open) setConfirmRunAction(null) }}>
+          <DialogContent className="w-[min(420px,100%)] gap-4 p-5 sm:max-w-[420px]">
+            <DialogHeader>
+              <DialogTitle className="text-base">{runActionDialogContent?.title}</DialogTitle>
+            </DialogHeader>
+            <p className="text-xs leading-relaxed text-muted-foreground">{runActionDialogContent?.body}</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setConfirmRunAction(null)}>{t.dialogCancel}</Button>
+              <Button
+                size="sm"
+                disabled={!confirmRunAction || (confirmRunAction === 'cancel-queued' ? cancelling : busy)}
+                onClick={() => { if (confirmRunAction) void executeRunAction(confirmRunAction) }}
+              >
+                {runActionDialogContent?.confirmLabel}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
         {selecting && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border bg-secondary px-2.5 py-2 text-xs">
             <SquareCheck size={14} />
@@ -519,7 +635,9 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
             {combos.map((combo, index) => {
               const jobId = groupMatches ? activeGroup!.jobIds[index] : undefined
               const job = jobId ? jobsById.get(jobId) : undefined
-              const submitFailed = groupMatches && jobId === ''
+              const submitFailed = groupMatches && jobId === '' && activeGroup?.attempted?.[index] !== false
+              const unsubmitted = groupMatches && jobId === '' && activeGroup?.attempted?.[index] === false
+              const cancelled = isJobCancelled(job)
               const readyJob = job?.status === 'succeeded' ? job : undefined
               const output = matrixImageOutput(job)
               const [modelKey, modelVariant = ''] = combo.modelRef.split('::')
@@ -552,13 +670,15 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, g
                       <span className="rounded-full border border-destructive px-2 py-0.5 text-xs text-destructive">{t.matrixSubmitFailed}</span>
                     ) : job ? (
                       <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
-                        <StatusBadge status={job.status}>{job.status}</StatusBadge>
-                        {job.status === 'failed' && <span className="line-clamp-2 px-1 text-center text-destructive">{job.error || t.generationFailed}</span>}
+                        <StatusBadge status={cancelled ? 'cancelled' : job.status}>{cancelled ? t.matrixStateCancelled : job.status}</StatusBadge>
+                        {job.status === 'failed' && !cancelled && <span className="line-clamp-2 px-1 text-center text-destructive">{job.error || t.generationFailed}</span>}
                         {(job.status === 'queued' || job.status === 'running') && <span>{Math.round(job.progress * 100)}%</span>}
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
-                        <span className="rounded-full border border-dashed px-2 py-0.5">{groupMatches && jobId ? t.matrixMissingJob : t.matrixPendingCell}</span>
+                        <span className="rounded-full border border-dashed px-2 py-0.5">
+                          {unsubmitted ? t.matrixStateUnsubmitted : (groupMatches && jobId && jobsLoaded ? t.matrixMissingJob : t.matrixPendingCell)}
+                        </span>
                         <span>#{index + 1}</span>
                       </div>
                     )}

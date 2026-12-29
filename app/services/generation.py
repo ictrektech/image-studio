@@ -361,12 +361,32 @@ async def create_v_router_job(user_key: str, request: GenerateRequest, access_to
     return job
 
 
+def _mark_job_cancelled_on_disk(user_key: str, job_id: str, *, user_cancelled: bool) -> JobRecord | None:
+    current = load_job(user_key, job_id)
+    if current is None or current.status == "succeeded":
+        return current
+    changed = False
+    if current.status in {"queued", "running"}:
+        current.status = "failed"
+        current.error = "任务已取消"
+        changed = True
+    if user_cancelled and not current.metadata.get("cancelled"):
+        current.metadata["cancelled"] = True
+        if not current.error:
+            current.error = "任务已取消"
+        changed = True
+    if changed:
+        save_job(current)
+    return current
+
+
 async def cancel_job(user_key: str, job_id: str, local_only: bool = False) -> bool:
-    if not local_only:
-        item = load_job(user_key, job_id)
-        if item and item.metadata.get("scheduler_managed"):
-            from app.services.scheduler import request_cancel
-            return await request_cancel(user_key, job_id)
+    item = load_job(user_key, job_id)
+    if item and item.status in {"succeeded", "failed"}:
+        return True
+    if not local_only and item and item.metadata.get("scheduler_managed"):
+        from app.services.scheduler import request_cancel
+        return await request_cancel(user_key, job_id)
     task_key = (user_key, job_id)
     cancelled = False
     task = _job_tasks.get(task_key)
@@ -380,6 +400,9 @@ async def cancel_job(user_key: str, job_id: str, local_only: bool = False) -> bo
     process = _job_processes.get(task_key)
     if process and process.returncode is None:
         await _terminate_process(process)
+        cancelled = True
+    marked = _mark_job_cancelled_on_disk(user_key, job_id, user_cancelled=not local_only)
+    if marked is not None and marked.status == "failed":
         cancelled = True
     return cancelled
 
@@ -441,6 +464,7 @@ async def run_job(job: JobRecord) -> None:
             job.progress = 1
             job.status = "succeeded"
     except asyncio.CancelledError:
+        _mark_job_cancelled_on_disk(job.user_key, job.job_id, user_cancelled=False)
         return
     except Exception as exc:
         if load_job(job.user_key, job.job_id) is None:
@@ -469,6 +493,7 @@ async def run_v_router_job(job: JobRecord, access_token: str = "") -> None:
             job.progress = 1
             job.status = "succeeded"
     except asyncio.CancelledError:
+        _mark_job_cancelled_on_disk(job.user_key, job.job_id, user_cancelled=False)
         return
     except Exception as exc:
         if load_job(job.user_key, job.job_id) is None:

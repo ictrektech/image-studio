@@ -19,6 +19,7 @@ export interface MatrixExportText {
   generationFailed: string
   noImage: string
   running: string
+  cancelled?: string
 }
 
 export interface MatrixExportAnnotations {
@@ -213,7 +214,9 @@ function buildCell(
     placeholder = text.running
   } else if (job.status === 'failed') {
     status = 'failed'
-    placeholder = job.error || text.generationFailed
+    placeholder = job.metadata?.cancelled === true
+      ? (text.cancelled || job.error || text.generationFailed)
+      : (job.error || text.generationFailed)
   } else if (!filename) {
     status = 'no-image'
     placeholder = text.noImage

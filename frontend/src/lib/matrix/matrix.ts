@@ -22,6 +22,12 @@ export interface MatrixCombo {
   seed: number
 }
 
+export interface MatrixComputeOverride {
+  deployment_id: string
+  model_id: string
+  runtime_parameters: Partial<GeneratePayload>
+}
+
 export interface MatrixGroup {
   id: string
   createdAt: string
@@ -31,8 +37,14 @@ export interface MatrixGroup {
   width: number
   height: number
   axes: MatrixAxes
-  /** 与 matrixCombos(axes) 的顺序一一对应；空字符串表示该组合提交失败 */
+  /** 与 matrixCombos(axes) 的顺序一一对应；空字符串表示未拿到 jobId */
   jobIds: string[]
+  /** 与 jobIds 对应；false 表示尚未发起提交。旧分组缺省视为全部已尝试 */
+  attempted?: boolean[]
+  /** 提交时的基础参数快照；重试与恢复优先使用它，不依赖当前表单 */
+  basePayload?: GeneratePayload
+  /** 提交时生效的算力部署覆盖快照 */
+  compute?: MatrixComputeOverride
 }
 
 export type MatrixErrorCode = 'seed' | 'empty' | 'limit'
@@ -158,14 +170,9 @@ export function matrixTemplatePayload(
   }
 }
 
-export function expandMatrixPayloads(base: GeneratePayload, axes: MatrixAxes): GeneratePayload[] {
-  if (!axes.seeds.length || axes.seeds.some(seed => !Number.isInteger(seed) || seed < -1)) {
-    throw new MatrixError('seed')
-  }
-  const combos = matrixCombos(axes)
-  if (!combos.length) throw new MatrixError('empty')
-  if (combos.length > MATRIX_MAX_COMBOS) throw new MatrixError('limit', combos.length)
-  return combos.map(combo => ({
+/** 单个矩阵组合的 payload；与 expandMatrixPayloads 的元素构造保持一致。 */
+export function matrixComboPayload(base: GeneratePayload, combo: MatrixCombo): GeneratePayload {
+  return {
     ...base,
     ...parseModelRef(combo.modelRef),
     sampler: combo.sampler,
@@ -173,7 +180,38 @@ export function expandMatrixPayloads(base: GeneratePayload, axes: MatrixAxes): G
     cfg_scale: combo.cfg,
     seed: combo.seed,
     batch_count: 1,
-  }))
+  }
+}
+
+export function expandMatrixPayloads(base: GeneratePayload, axes: MatrixAxes): GeneratePayload[] {
+  if (!axes.seeds.length || axes.seeds.some(seed => !Number.isInteger(seed) || seed < -1)) {
+    throw new MatrixError('seed')
+  }
+  const combos = matrixCombos(axes)
+  if (!combos.length) throw new MatrixError('empty')
+  if (combos.length > MATRIX_MAX_COMBOS) throw new MatrixError('limit', combos.length)
+  return combos.map(combo => matrixComboPayload(base, combo))
+}
+
+/** 套用提交时的算力部署覆盖；与初始提交的 compute 合并规则一致。 */
+export function applyMatrixCompute(payload: GeneratePayload, compute?: MatrixComputeOverride): GeneratePayload {
+  const itemModelId = payload.model_variant ? `${payload.model_key}@${payload.model_variant}` : payload.model_key
+  if (!compute || compute.model_id !== itemModelId) {
+    return { ...payload, compute_deployment_id: compute?.deployment_id || '' }
+  }
+  return { ...payload, ...compute.runtime_parameters, compute_deployment_id: compute.deployment_id }
+}
+
+/** 重试/恢复使用的基础参数：优先用分组快照；旧分组回退到分组字段加当前表单其余默认值。 */
+export function matrixGroupBasePayload(group: MatrixGroup, fallback: GeneratePayload): GeneratePayload {
+  if (group.basePayload) return { ...group.basePayload }
+  return {
+    ...fallback,
+    prompt: group.prompt || fallback.prompt,
+    negative_prompt: group.negative_prompt,
+    width: group.width || fallback.width,
+    height: group.height || fallback.height,
+  }
 }
 
 type MatrixStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -187,6 +225,18 @@ function normalizeGroup(value: unknown): MatrixGroup | null {
     || !Array.isArray(axes.steps) || !Array.isArray(axes.cfgs)) return null
   const legacySeed = typeof group.seed === 'number' && Number.isInteger(group.seed) && group.seed >= -1 ? group.seed : -1
   const seeds = Array.isArray(axes.seeds) && axes.seeds.length ? axes.seeds : [legacySeed]
+  const jobIds = group.jobIds.map(item => (typeof item === 'string' ? item : ''))
+  const attempted = Array.isArray(group.attempted)
+    ? jobIds.map((_, index) => Boolean(group.attempted![index]))
+    : jobIds.map(() => true)
+  const rawBase = group.basePayload
+  const basePayload = rawBase && typeof rawBase === 'object' && !Array.isArray(rawBase)
+    ? rawBase as GeneratePayload
+    : undefined
+  const rawCompute = group.compute
+  const compute = rawCompute && typeof rawCompute === 'object' && typeof rawCompute.deployment_id === 'string'
+    ? rawCompute
+    : undefined
   return {
     id: group.id,
     createdAt: group.createdAt,
@@ -201,7 +251,10 @@ function normalizeGroup(value: unknown): MatrixGroup | null {
       cfgs: axes.cfgs,
       seeds,
     },
-    jobIds: group.jobIds,
+    jobIds,
+    attempted,
+    ...(basePayload ? { basePayload } : {}),
+    ...(compute ? { compute } : {}),
   }
 }
 
@@ -219,7 +272,12 @@ export function loadMatrixGroups(storage: MatrixStorage | null): MatrixGroup[] {
 }
 
 export function saveMatrixGroup(storage: MatrixStorage | null, group: MatrixGroup): MatrixGroup[] {
-  const next = [group, ...loadMatrixGroups(storage).filter(item => item.id !== group.id)].slice(0, MAX_GROUPS)
+  const current = loadMatrixGroups(storage)
+  const exists = current.some(item => item.id === group.id)
+  // 已存在的分组原位更新，避免重试旧分组时把最新分组挤出 20 个上限。
+  const next = exists
+    ? current.map(item => (item.id === group.id ? group : item))
+    : [group, ...current].slice(0, MAX_GROUPS)
   try {
     storage?.setItem(MATRIX_GROUP_STORAGE_KEY, JSON.stringify(next))
   } catch {

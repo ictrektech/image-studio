@@ -191,6 +191,18 @@ describe('matrix export cell status and blockers', () => {
     expect(plan.cells[4].placeholder).toBe('无可用图片')
   })
 
+  it('labels user-cancelled jobs with the cancelled text instead of failure error', () => {
+    const plan = buildMatrixExportPlan(planInput({
+      text: { ...text, cancelled: '已取消' },
+      group: group({ jobIds: ['job_cancelled'] }),
+      jobsById: new Map([
+        ['job_cancelled', job({ job_id: 'job_cancelled', status: 'failed', error: '任务已取消', outputs: [], metadata: { cancelled: true } })],
+      ]),
+    }))
+    expect(plan.cells[0].status).toBe('failed')
+    expect(plan.cells[0].placeholder).toBe('已取消')
+  })
+
   it('blocks stale, running and empty groups', () => {
     const stale = buildMatrixExportPlan(planInput({ groupMatches: false }))
     expect(stale.blocker).toBe('stale')

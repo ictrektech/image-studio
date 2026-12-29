@@ -381,6 +381,8 @@ export const api = {
   listJobsSummary: () => request<JobSummary[]>('/api/v1/jobs?fields=summary'),
   getJob: (jobId: string) => request<JobRecord>(`/api/v1/jobs/${jobId}`),
   deleteJob: (jobId: string) => request<{ deleted: boolean; job_id: string }>(`/api/v1/jobs/${jobId}`, { method: 'DELETE' }),
+  cancelJob: (jobId: string, onlyQueued = false) =>
+    request<JobRecord>(`/api/v1/jobs/${jobId}/cancel${onlyQueued ? '?only_queued=true' : ''}`, { method: 'POST' }),
   photoCraftHandoff: (jobId: string, filename: string) => request<{ url: string; expires_at: number }>(`/api/v1/jobs/${jobId}/photocraft`, { method: 'POST', body: JSON.stringify({ filename }) }),
   uploadJobToImmich: (jobId: string, force = false) =>
     request<JobRecord>(`/api/v1/jobs/${jobId}/immich-upload${force ? '?force=true' : ''}`, { method: 'POST' }),

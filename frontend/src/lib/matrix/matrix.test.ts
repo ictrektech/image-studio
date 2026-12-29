@@ -225,6 +225,26 @@ describe('matrix group storage', () => {
     expect(loaded.axes.seeds).toEqual([42])
     expect(loaded.prompt).toBe('')
     expect(loaded.width).toBe(0)
+    expect(loaded.attempted).toEqual([true])
+  })
+
+  it('preserves explicit attempted flags and basePayload on saved groups', () => {
+    const storage = memoryStorage()
+    storage.setItem(MATRIX_GROUP_STORAGE_KEY, JSON.stringify([{
+      id: 'partial',
+      createdAt: '2026-12-28T00:00:00Z',
+      prompt: 'p',
+      negative_prompt: '',
+      width: 640,
+      height: 640,
+      axes: { models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [1, 2, 3] },
+      jobIds: ['job_a', '', ''],
+      attempted: [true, true, false],
+      basePayload: { prompt: 'p', width: 640, height: 640 },
+    }]))
+    const loaded = loadMatrixGroups(storage)[0]
+    expect(loaded.attempted).toEqual([true, true, false])
+    expect(loaded.basePayload?.width).toBe(640)
   })
 
   it('returns an empty list for missing or broken storage', () => {
@@ -240,5 +260,14 @@ describe('matrix group storage', () => {
     for (let index = 0; index < 25; index += 1) saveMatrixGroup(storage, group(`g${index}`))
     expect(loadMatrixGroups(storage)).toHaveLength(20)
     expect(loadMatrixGroups(storage)[0].id).toBe('g24')
+  })
+
+  it('updates an existing group in place without evicting the newest group', () => {
+    const storage = memoryStorage()
+    for (let index = 0; index < 20; index += 1) saveMatrixGroup(storage, group(`g${index}`))
+    const beforeIds = loadMatrixGroups(storage).map(item => item.id)
+    saveMatrixGroup(storage, { ...group('g0'), jobIds: ['job_retried'] })
+    expect(loadMatrixGroups(storage).map(item => item.id)).toEqual(beforeIds)
+    expect(loadMatrixGroups(storage).find(item => item.id === 'g0')?.jobIds).toEqual(['job_retried'])
   })
 })

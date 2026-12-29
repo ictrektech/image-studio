@@ -220,5 +220,5 @@ class ComputeTests(unittest.TestCase):
             self.assertEqual(reply.status_code, 200, reply.text)
             self.assertEqual(received, [{
                 "request_key": "first-deploy", "target": target, "image": image, "container_port": 5000,
-                "config": {"mode": "image-studio-worker-v1", "profile": "l4t"},
+                "config": {"mode": "image-studio-worker-v1", "profile": "l4t", "app_version": settings.app_version},
             }])

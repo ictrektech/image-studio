@@ -47,6 +47,9 @@ def deployed_worker() -> FastAPI | None:
     settings.mock_when_runtime_missing = False
     settings.scheduler_required = False
     settings.scheduler_executor_token = os.environ.get("V_SCHEDULER_BACKEND_CHANNEL_TOKEN", "")
+    config_version = config.get("app_version")
+    if isinstance(config_version, str) and config_version and config_version != "0.0.0":
+        settings.app_version = config_version
     worker = FastAPI(
         title="Image Studio compute worker", docs_url=None, redoc_url=None, openapi_url=None,
         lifespan=worker_lifespan,
@@ -92,6 +95,6 @@ def deployed_worker() -> FastAPI | None:
 
     @worker.get("/health")
     def health():
-        return {"status": "ok", "mode": WORKER_MODE, "profile": profile}
+        return {"status": "ok", "mode": WORKER_MODE, "profile": profile, "version": settings.app_version}
 
     return worker

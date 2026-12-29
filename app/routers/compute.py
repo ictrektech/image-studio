@@ -12,6 +12,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -34,6 +35,14 @@ _pending: dict[tuple[str, str], asyncio.Task] = {}
 _changing: set[str] = set()
 _reconciler: asyncio.Task | None = None
 _retry_after: dict[tuple[str, str], float] = {}
+_upgrade_tasks: dict[str, asyncio.Task] = {}
+_upgrading_targets: set[tuple[str, str]] = set()
+_version_cache: dict[str, tuple[float, str | None]] = {}
+_UPGRADE_DELETE_TIMEOUT = 600.0
+_UPGRADE_POLL_INTERVAL = 5.0
+_UPGRADE_RETRY_INTERVAL = 3.0
+_UPGRADE_MAX_RETRIES = 5
+_AUTO_ENQUEUE_PER_ROUND = 2
 logger = logging.getLogger(__name__)
 DeploymentState = Literal["pending", "running", "failed", "stopping", "deleting", "stopped", "removed", "cleanup_failed"]
 
@@ -88,6 +97,7 @@ class ComputeTarget(BaseModel):
     profile: str
     runtime_profile: str
     image: str
+    app_version: str = ""
     app_model_hub_local: bool = False
     app_model_hub_nfs: bool = Field(
         default=False,
@@ -113,6 +123,7 @@ class ComputeDeployment(DeployReceipt):
     node_name: str | None = Field(default=None, description="Deployment target display name when available. 可发现时返回部署节点显示名称。")
     profile: str
     image: str
+    app_version: str | None = None
     last_error: str | None
     compute_agent: ComputeAgent | None = None
 
@@ -132,10 +143,21 @@ class Preparation(BaseModel):
     weight_source: Literal["copy", "shared", "local"] | None = None
 
 
+class ComputeUpgrade(BaseModel):
+    deployment_id: str
+    target_kind: Literal["ssh", "cluster"]
+    target_id: str
+    state: Literal["running", "succeeded", "failed"]
+    phase: Literal["deleting", "creating"] | None = None
+    new_deployment_id: str | None = None
+    error: str | None = None
+
+
 class ComputeOverview(BaseModel):
     targets: list[ComputeTarget]
     deployments: list[ComputeDeployment]
     preparations: list[Preparation]
+    upgrades: list[ComputeUpgrade] = Field(default_factory=list)
 
 
 class DeleteModelReceipt(BaseModel):
@@ -195,12 +217,15 @@ async def _targets(client: httpx.AsyncClient, inventory: dict | None = None) -> 
             entry = catalog.get(image_profile)
             if not entry or (kind, node["id"], profile) not in authorized:
                 continue
-            image = entry["image"]
+            declared_images = grant.get("images") if isinstance(grant.get("images"), dict) else {}
+            declared_image = declared_images.get(profile)
+            image = declared_image if isinstance(declared_image, str) and declared_image else entry["image"]
             if image.rsplit(":", 1)[0] not in grant["repositories"]:
                 continue
             targets.append({
                 "kind": kind, "node_id": node["id"], "name": _node_name(node) or profile,
                 "profile": profile, "runtime_profile": entry["profile"], "image": image,
+                "app_version": settings.app_version,
                 "app_model_hub_local": kind == "ssh" and node.get("app_model_hub_local") is True,
                 "app_model_hub_nfs": kind == "ssh" and node.get("app_model_hub_nfs") is True,
             })
@@ -214,6 +239,21 @@ def _preparations() -> Path:
 def _preparation_path(deployment_id: str, model_id: str) -> Path:
     key = sha256(json.dumps([deployment_id, model_id]).encode()).hexdigest()
     return _preparations() / f"{key}.json"
+
+
+def _upgrades_dir() -> Path:
+    return settings.data_dir / "compute" / "upgrades"
+
+
+def _upgrade_path(deployment_id: str) -> Path:
+    return _upgrades_dir() / f"{deployment_id}.json"
+
+
+def _read_registered(deployment_id: str, model_id: str) -> dict:
+    try:
+        return json.loads(_preparation_path(deployment_id, model_id).with_suffix(".registered").read_text())
+    except (OSError, ValueError):
+        return {}
 
 
 def registered_compute_model(deployment_id: str, model_id: str) -> dict:
@@ -276,35 +316,82 @@ async def compute_placements(authorization: str = Header(default="")):
     ]
 
 
+async def _worker_app_version(endpoint: str) -> str | None:
+    cached = _version_cache.get(endpoint)
+    if cached and cached[0] > monotonic():
+        return cached[1]
+    version = None
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0)) as client:
+            response = await client.get(endpoint.rstrip("/") + "/health")
+        if response.is_success:
+            value = response.json().get("version")
+            if isinstance(value, str) and value and value != "0.0.0":
+                version = value
+    except (httpx.HTTPError, ValueError):
+        version = None
+    _version_cache[endpoint] = (monotonic() + (30.0 if version else 10.0), version)
+    return version
+
+
+async def _deployment_app_version(row: dict, target_image: str | None) -> str | None:
+    if target_image and row.get("image") == target_image:
+        return settings.app_version
+    if row.get("state") != "running" or not row.get("endpoint"):
+        return None
+    return await _worker_app_version(row["endpoint"])
+
+
 @router.get("", response_model=ComputeOverview)
 async def compute_overview():
     if not _catalog():
-        return {"targets": [], "deployments": [], "preparations": []}
+        return {"targets": [], "deployments": [], "preparations": [], "upgrades": []}
     async with deployment_client() as client:
         inventory = await deployment_request(client, "GET", "managed-nodes")
         targets = await _targets(client, inventory)
         result = await deployment_request(client, "GET", "backend-deployments")
         running = [row["id"] for row in result["items"] if row.get("app_id") == APP_ID
-                   and row.get("endpoint") and not row.get("weight_reconfiguring")]
+                   and row.get("state") == "running" and row.get("endpoint")
+                   and not row.get("weight_reconfiguring") and not row.get("last_error")]
         ready = dict(zip(running, await asyncio.gather(*(_ready_models(client, key) for key in running))))
     names = _node_names(inventory)
+    target_images = {(row["kind"], row["node_id"]): row["image"] for row in targets}
+    visible_rows = [row for row in result["items"] if row.get("app_id") == APP_ID and row.get("config", {}).get("mode") == WORKER_MODE]
+    versions = await asyncio.gather(*(
+        _deployment_app_version(row, target_images.get((row["target_kind"], row["target_id"])))
+        for row in visible_rows
+    ))
     fields = ("id", "target_kind", "target_id", "profile", "image", "state", "last_error")
     deployments = [
         {**{key: row.get(key) for key in fields}, "node_name": names.get((row["target_kind"], row["target_id"])),
-         "compute_agent": row.get("compute_agent")}
-        for row in result["items"] if row.get("app_id") == APP_ID and row.get("config", {}).get("mode") == WORKER_MODE
+         "app_version": version, "compute_agent": row.get("compute_agent")}
+        for row, version in zip(visible_rows, versions)
     ]
     visible = {row["id"] for row in deployments}
     preparations = []
     for path in _preparations().glob("*.json"):
         record = json.loads(path.read_text())
         if record["deployment_id"] in visible:
-            if record["state"] == "transferring" and (record["deployment_id"], record["model_id"]) not in _pending:
+            key = (record["deployment_id"], record["model_id"])
+            ready_for_dep = ready.get(record["deployment_id"], {})
+            if key not in _pending and record["model_id"] in ready_for_dep and record["state"] in ("failed", "interrupted"):
+                registered = _read_registered(record["deployment_id"], record["model_id"])
+                record.update(
+                    state="registered", phase=None, error=None,
+                    executor_id=ready_for_dep[record["model_id"]],
+                    node_id=record.get("node_id") or registered.get("node_id"),
+                    model_limits=record.get("model_limits") or registered.get("model_limits"),
+                    model_parameters=record.get("model_parameters") or registered.get("model_parameters"),
+                    weight_source=record.get("weight_source") or registered.get("weight_source"),
+                )
+                _atomic(path, record)
+            if record["state"] == "transferring" and key not in _pending:
                 record.update(state="interrupted", error="COMPUTE_TRANSFER_INTERRUPTED")
-            if record["state"] == "registered" and record["model_id"] not in ready.get(record["deployment_id"], {}):
+            if record["state"] == "registered" and record["model_id"] not in ready_for_dep:
                 record.update(state="interrupted", phase=None, error="WEIGHT_SOURCE_NOT_READY")
             preparations.append(record)
-    return {"targets": targets, "deployments": deployments, "preparations": preparations}
+    upgrades = _collect_upgrades()
+    return {"targets": targets, "deployments": deployments, "preparations": preparations, "upgrades": upgrades}
 
 
 @router.post("/deployments", response_model=DeployReceipt)
@@ -316,14 +403,33 @@ async def deploy_backend(payload: DeployRequest):
         ), None)
         if target is None:
             raise HTTPException(403, "COMPUTE_TARGET_NOT_APPROVED")
+        if (payload.kind, payload.node_id) in _upgrading_targets:
+            raise HTTPException(409, "COMPUTE_UPGRADE_BUSY")
         record = await deployment_request(client, "POST", "backend-deployments", json={
             "request_key": payload.request_key,
             "target": {"kind": payload.kind, "id": payload.node_id, "profile": target["profile"]},
             "image": target["image"],
             "container_port": 5000,
-            "config": {"mode": WORKER_MODE, "profile": target["runtime_profile"]},
+            "config": {"mode": WORKER_MODE, "profile": target["runtime_profile"], "app_version": settings.app_version},
         })
+    for old_upgrade in _upgrades_dir().glob("*.json"):
+        try:
+            old_record = json.loads(old_upgrade.read_text())
+        except (OSError, ValueError):
+            continue
+        if (old_record.get("state") == "failed"
+                and (old_record.get("target_kind"), old_record.get("target_id")) == (payload.kind, payload.node_id)):
+            old_upgrade.unlink(missing_ok=True)
     return {"id": record["id"], "state": record["state"]}
+
+
+async def _deployment_not_ready(deployment_id: str) -> bool:
+    try:
+        async with deployment_client() as client:
+            row = await deployment_request(client, "GET", f"backend-deployments/{deployment_id}")
+    except HTTPException:
+        return True
+    return bool(row.get("state") != "running" or row.get("last_error") or row.get("weight_reconfiguring"))
 
 
 async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allow_target_download: bool) -> None:
@@ -371,6 +477,8 @@ async def _prepare(path: Path, record: dict, model: PrepareModelRequest, *, allo
             if isinstance(transfer_id, str):
                 record["transfer_id"] = transfer_id
                 record["weight_source"] = getattr(exc, "weight_source", record.get("weight_source"))
+        elif exc.detail == "BACKEND_STATE_CONFLICT" and await _deployment_not_ready(record["deployment_id"]):
+            record.update(state="waiting_agent", phase=None, error=exc.detail)
         else:
             record.update(state="failed", error=exc.detail)
     except (KeyError, ValueError, OSError):
@@ -411,6 +519,7 @@ def _enqueue(deployment: dict, payload: PrepareModelRequest, *,
     if key in _pending:
         return json.loads(path.read_text())
     if not automatic:
+        _retry_after.pop(key, None)
         path.with_suffix(".disabled").unlink(missing_ok=True)
     previous = {}
     try:
@@ -445,6 +554,7 @@ async def _reconcile() -> None:
             key = deployment["id"]
             agent = deployment.get("compute_agent")
             if (deployment.get("app_id") != APP_ID or deployment.get("config", {}).get("mode") != WORKER_MODE
+                or deployment.get("state") != "running" or deployment.get("last_error")
                 or not deployment.get("endpoint") or deployment.get("weight_reconfiguring")
                 or key in _changing or any(deployment_id == key for deployment_id, _ in _pending)
                 or (isinstance(agent, dict) and agent.get("state") != "ready")):
@@ -457,12 +567,17 @@ async def _reconcile() -> None:
                 if mode in {"nfs", "local"} and (hub["state"] != "ready" or hub["weight_transport"] != mode):
                     continue
                 models = await target_models(client, path) if mode == "local" else {}
-                for model in list_model_defs():
-                    if _schedule_model(deployment, ready, mode, models, model.key, ""):
+                candidates = [
+                    (model.key, variant)
+                    for model in list_model_defs()
+                    for variant in ["", *(item["id"] for item in model.variants)]
+                ]
+                queued = 0
+                for model_key, variant_id in candidates:
+                    if queued >= _AUTO_ENQUEUE_PER_ROUND:
                         break
-                    if any(_schedule_model(deployment, ready, mode, models, model.key, variant["id"])
-                           for variant in model.variants):
-                        break
+                    if _schedule_model(deployment, ready, mode, models, model_key, variant_id):
+                        queued += 1
             except HTTPException as exc:
                 logger.debug("Unable to reconcile image models for %s: %s", key, exc.detail)
 
@@ -473,7 +588,8 @@ def _schedule_model(deployment: dict, ready: dict[str, str], mode: str,
     model_id = f"{key}@{variant}" if variant else key
     path = _preparation_path(deployment_id, model_id)
     previous = path.with_suffix(".registered")
-    if path.with_suffix(".disabled").exists() or _retry_after.get((deployment_id, model_id), 0) > monotonic():
+    if ((deployment_id, model_id) in _pending or path.with_suffix(".disabled").exists()
+            or _retry_after.get((deployment_id, model_id), 0) > monotonic()):
         return False
     try:
         record = json.loads(previous.read_text()) if previous.exists() else {}
@@ -512,11 +628,27 @@ def start_reconciliation() -> None:
         _reconciler = asyncio.create_task(_reconcile_loop())
 
 
+def _collect_upgrades() -> list[dict]:
+    records = []
+    for path in _upgrades_dir().glob("*.json"):
+        record = json.loads(path.read_text())
+        task = _upgrade_tasks.get(record["deployment_id"])
+        if record["state"] == "running" and (task is None or task.done()):
+            record.update(state="failed", phase=None, error="COMPUTE_UPGRADE_INTERRUPTED")
+            _atomic(path, record)
+            _upgrade_tasks.pop(record["deployment_id"], None)
+            _changing.discard(record["deployment_id"])
+            _upgrading_targets.discard((record["target_kind"], record["target_id"]))
+        records.append(record)
+    return records
+
+
 async def stop_reconciliation() -> None:
-    tasks = [task for task in (_reconciler, *_pending.values()) if task is not None]
+    tasks = [task for task in (_reconciler, *_pending.values(), *_upgrade_tasks.values()) if task is not None]
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    _collect_upgrades()
 
 
 async def _worker_deployment(client: httpx.AsyncClient, deployment_id: str) -> dict:
@@ -585,6 +717,149 @@ async def _change_deployment(deployment_id: str, action: Literal["start", "stop"
         return {"id": row["id"], "state": row["state"]}
     finally:
         _changing.discard(deployment_id)
+
+
+def _cleanup_deployment_preparations(deployment_id: str) -> None:
+    for path in _preparations().glob("*.json"):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if record.get("deployment_id") == deployment_id:
+            path.unlink(missing_ok=True)
+            path.with_suffix(".registered").unlink(missing_ok=True)
+            path.with_suffix(".disabled").unlink(missing_ok=True)
+
+
+async def _run_upgrade(deployment_id: str, target: dict, old_row: dict) -> None:
+    path = _upgrade_path(deployment_id)
+    record = {
+        "deployment_id": deployment_id, "target_kind": old_row["target_kind"], "target_id": old_row["target_id"],
+        "state": "running", "phase": "deleting", "new_deployment_id": None, "error": None,
+    }
+
+    def save() -> None:
+        _atomic(path, record)
+
+    try:
+        save()
+        await _cancel_preparations(deployment_id)
+        async with deployment_client() as client:
+            api_path = f"backend-deployments/{deployment_id}"
+            deleted = False
+            for attempt in range(_UPGRADE_MAX_RETRIES + 1):
+                try:
+                    await deployment_request(client, "DELETE", api_path)
+                    deleted = True
+                    break
+                except HTTPException as exc:
+                    if exc.status_code == 404:
+                        deleted = True
+                        break
+                    if exc.detail in ("BACKEND_BUSY", "BACKEND_STATE_CONFLICT") and attempt < _UPGRADE_MAX_RETRIES:
+                        await asyncio.sleep(_UPGRADE_RETRY_INTERVAL)
+                        continue
+                    if exc.detail in ("BACKEND_BUSY", "BACKEND_STATE_CONFLICT"):
+                        raise HTTPException(409, "COMPUTE_UPGRADE_DELETE_CONFLICT") from None
+                    raise
+            if deleted:
+                deadline = monotonic() + _UPGRADE_DELETE_TIMEOUT
+                while True:
+                    try:
+                        current = await deployment_request(client, "GET", api_path)
+                    except HTTPException as exc:
+                        if exc.status_code == 404:
+                            break
+                        raise
+                    if current.get("state") == "removed":
+                        break
+                    if current.get("state") == "cleanup_failed":
+                        try:
+                            await deployment_request(client, "DELETE", api_path)
+                        except HTTPException:
+                            pass
+                    if monotonic() >= deadline:
+                        raise HTTPException(504, "COMPUTE_UPGRADE_DELETE_TIMEOUT")
+                    await asyncio.sleep(_UPGRADE_POLL_INTERVAL)
+            _cleanup_deployment_preparations(deployment_id)
+
+            record.update(phase="creating")
+            save()
+            body = {
+                "request_key": f"upgrade-{uuid4().hex}",
+                "target": {"kind": target["kind"], "id": target["node_id"], "profile": target["profile"]},
+                "image": target["image"],
+                "container_port": 5000,
+                "config": {"mode": WORKER_MODE, "profile": target["runtime_profile"], "app_version": settings.app_version},
+            }
+            created = None
+            for attempt in range(_UPGRADE_MAX_RETRIES + 1):
+                try:
+                    created = await deployment_request(client, "POST", "backend-deployments", json=body)
+                    break
+                except HTTPException as exc:
+                    if exc.status_code == 409 and attempt < _UPGRADE_MAX_RETRIES:
+                        await asyncio.sleep(_UPGRADE_RETRY_INTERVAL)
+                        continue
+                    raise
+            record.update(state="succeeded", phase=None, new_deployment_id=created["id"], error=None)
+            save()
+    except asyncio.CancelledError:
+        record.update(state="failed", phase=None, error="COMPUTE_UPGRADE_INTERRUPTED")
+        save()
+        raise
+    except HTTPException as exc:
+        record.update(state="failed", phase=None, error=str(exc.detail))
+        save()
+    except Exception:
+        logger.exception("Compute deployment upgrade failed: %s", deployment_id)
+        record.update(state="failed", phase=None, error="COMPUTE_UPGRADE_FAILED")
+        save()
+    finally:
+        _changing.discard(deployment_id)
+        _upgrade_tasks.pop(deployment_id, None)
+        _upgrading_targets.discard((old_row["target_kind"], old_row["target_id"]))
+
+
+# 必须声明在 /deployments/{deployment_id}/{action} 之前，避免被 {action} 捕获。
+@router.post("/deployments/{deployment_id}/upgrade", status_code=202, response_model=ComputeUpgrade)
+async def upgrade_backend(deployment_id: str):
+    if not re.fullmatch(_DEPLOYMENT_ID, deployment_id):
+        raise HTTPException(422, "INVALID_BACKEND_DEPLOYMENT_ID")
+    if deployment_id in _upgrade_tasks or deployment_id in _changing:
+        raise HTTPException(409, "COMPUTE_UPGRADE_BUSY")
+    _changing.add(deployment_id)
+    try:
+        async with deployment_client() as client:
+            old_row = await _worker_deployment(client, deployment_id)
+            target = next((
+                row for row in await _targets(client)
+                if (row["kind"], row["node_id"]) == (old_row["target_kind"], old_row["target_id"])
+            ), None)
+        if target is None:
+            raise HTTPException(409, "COMPUTE_TARGET_NOT_APPROVED")
+        target_key = (old_row["target_kind"], old_row["target_id"])
+        if target_key in _upgrading_targets:
+            raise HTTPException(409, "COMPUTE_UPGRADE_BUSY")
+        path = _upgrade_path(deployment_id)
+        record = {
+            "deployment_id": deployment_id, "target_kind": old_row["target_kind"], "target_id": old_row["target_id"],
+            "state": "succeeded" if old_row["image"] == target["image"] else "running",
+            "phase": None, "new_deployment_id": deployment_id if old_row["image"] == target["image"] else None, "error": None,
+        }
+        _atomic(path, record)
+        if record["state"] == "running":
+            _upgrading_targets.add(target_key)
+            try:
+                task = asyncio.create_task(_run_upgrade(deployment_id, target, old_row))
+            except BaseException:
+                _upgrading_targets.discard(target_key)
+                raise
+            _upgrade_tasks[deployment_id] = task
+        return record
+    finally:
+        if deployment_id not in _upgrade_tasks:
+            _changing.discard(deployment_id)
 
 
 @router.post("/deployments/{deployment_id}/{action}", response_model=DeployReceipt)

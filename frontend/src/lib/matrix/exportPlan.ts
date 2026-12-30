@@ -23,6 +23,8 @@ export interface MatrixExportText {
 }
 
 export interface MatrixExportAnnotations {
+  prompt: string
+  negative: string
   model: string
   sampler: string
   steps: number
@@ -105,7 +107,7 @@ export function computeMatrixLayout(
   const lineHeight = 1.35
   const modelLine = modelFont * lineHeight
   const metaLine = metaFont * lineHeight
-  const annotationHeight = Math.ceil(modelLine * 2 + metaLine * 3)
+  const annotationHeight = Math.ceil(modelLine * 2 + metaLine * 7)
   const cellWidth = imageWidth + pad * 2
   const cellHeight = imageHeight + Math.round(pad * 0.75) + annotationHeight + pad
   const requested = columnsOverride != null && Number.isFinite(columnsOverride)
@@ -141,9 +143,11 @@ export function computeMatrixLayout(
 export function matrixAnnotationLines(
   annotations: MatrixExportAnnotations,
   text: Pick<MatrixExportText, 'cfgDefault'>,
-): { model: string; params: string; seed: string } {
+): { prompt: string; negative: string; model: string; params: string; seed: string } {
   const cfgSuffix = annotations.cfgDefault ? ` (${text.cfgDefault})` : ''
   return {
+    prompt: annotations.prompt,
+    negative: annotations.negative,
     model: annotations.model,
     params: `${annotations.sampler} · ${annotations.steps} steps · CFG ${annotations.cfg}${cfgSuffix}`,
     seed: `seed ${annotations.seed}`,
@@ -183,6 +187,8 @@ function buildAnnotations(
   }
   const resolvedSeed = resolveCellSeed(combo.seed, effectiveJob, filename ?? undefined)
   return {
+    prompt: effectiveJob ? effectiveJob.prompt : combo.prompt,
+    negative: effectiveJob ? effectiveJob.negative_prompt : combo.negativePrompt,
     model: matrixModelLabel(models, modelKey, modelVariant),
     sampler,
     steps,

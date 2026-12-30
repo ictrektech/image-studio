@@ -105,6 +105,8 @@ describe('matrix export annotations', () => {
     }))
     expect(plan.cells).toHaveLength(1)
     expect(plan.cells[0].annotations).toEqual({
+      prompt: 'a cat',
+      negative: '',
       model: 'SD 1.5 · FP16',
       sampler: 'job_sampler',
       steps: 20,

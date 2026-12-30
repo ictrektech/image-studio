@@ -153,6 +153,8 @@ export default function MatrixExportDialog({ open, plan, t, onClose }: {
                   </div>
                   <div className="grid gap-0.5 break-words text-[11px] leading-tight">
                     <span className="font-semibold" style={{ color: '#0f172a' }}>{lines.model}</span>
+                    <span className="line-clamp-2" style={{ color: '#475569' }}>{lines.prompt}</span>
+                    {lines.negative && <span className="line-clamp-2" style={{ color: '#64748b' }}>− {lines.negative}</span>}
                     <span style={{ color: '#475569' }}>{lines.params}</span>
                     <span style={{ color: '#475569' }}>{lines.seed}</span>
                   </div>

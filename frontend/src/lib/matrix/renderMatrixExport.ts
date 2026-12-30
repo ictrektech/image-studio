@@ -144,6 +144,18 @@ function drawAnnotations(
 
   ctx.fillStyle = '#475569'
   ctx.font = `400 ${layout.metaFont}px ${FONT_FAMILY}`
+  for (const line of wrapText(ctx, lines.prompt, maxWidth, 2)) {
+    ctx.fillText(line, textX, cursorY)
+    cursorY += metaLineHeight
+  }
+  if (lines.negative) {
+    ctx.fillStyle = '#64748b'
+    for (const line of wrapText(ctx, `− ${lines.negative}`, maxWidth, 2)) {
+      ctx.fillText(line, textX, cursorY)
+      cursorY += metaLineHeight
+    }
+    ctx.fillStyle = '#475569'
+  }
   for (const line of wrapText(ctx, lines.params, maxWidth, 2)) {
     ctx.fillText(line, textX, cursorY)
     cursorY += metaLineHeight

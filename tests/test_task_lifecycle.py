@@ -492,6 +492,49 @@ class GenerationLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending, "")
         self.assertGreater(stored.progress, 0.3)
 
+    async def test_estimated_progress_waits_for_real_sd_cli_progress(self):
+        job = JobRecord(
+            job_id="job_estimate_gate",
+            user_key="user",
+            status="running",
+            prompt="prompt",
+            model_key="sd15",
+            model_path="/models/sd15.safetensors",
+            width=512,
+            height=512,
+            steps=4,
+            cfg_scale=1.0,
+            sampler="euler_a",
+            seed=-1,
+            batch_count=1,
+            progress=0.1,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        tail = deque(maxlen=80)
+        real_progress = asyncio.Event()
+        stored = job.model_copy(deep=True)
+
+        def fake_save(next_job):
+            nonlocal stored
+            stored = next_job.model_copy(deep=True)
+
+        with (
+            patch.object(generation, "load_job", side_effect=lambda *_: stored),
+            patch.object(generation, "save_job", side_effect=fake_save),
+        ):
+            pending = generation._consume_sd_cli_text(job, tail, "loading 832x480 model\n", 0.1, 0.855, None, real_progress)
+            self.assertFalse(real_progress.is_set())
+            self.assertAlmostEqual(stored.progress, 0.1)
+            generation._consume_sd_cli_text(job, tail, pending + "step 1/4\n", 0.1, 0.855, None, real_progress)
+            self.assertTrue(real_progress.is_set())
+            self.assertAlmostEqual(stored.progress, 0.1 + 0.25 * 0.855)
+        with patch.object(generation, "_apply_sd_cli_progress") as apply_progress:
+            await generation._estimate_sd_cli_progress(job, 0.1, 0.855, 0.02, asyncio.Event())
+            apply_progress.assert_not_called()
+            await generation._estimate_sd_cli_progress(job, 0.1, 0.855, 30, real_progress)
+            apply_progress.assert_not_called()
+
     async def test_sd_cli_estimated_progress_uses_video_work_size(self):
         image_job = JobRecord(
             job_id="job_image_estimate",

@@ -728,9 +728,10 @@ async def run_sd_cpp(
     _job_processes[task_key] = process
     output_tail: deque[str] = deque(maxlen=80)
     seed_hits: list[int] = []
-    stdout_task = asyncio.create_task(_consume_sd_cli_stream(process.stdout, job, output_tail, progress_base, progress_span, seed_hits))
-    stderr_task = asyncio.create_task(_consume_sd_cli_stream(process.stderr, job, output_tail, progress_base, progress_span, seed_hits))
-    heartbeat_task = asyncio.create_task(_estimate_sd_cli_progress(job, progress_base, progress_span, timeout))
+    real_progress = asyncio.Event()
+    stdout_task = asyncio.create_task(_consume_sd_cli_stream(process.stdout, job, output_tail, progress_base, progress_span, seed_hits, real_progress))
+    stderr_task = asyncio.create_task(_consume_sd_cli_stream(process.stderr, job, output_tail, progress_base, progress_span, seed_hits, real_progress))
+    heartbeat_task = asyncio.create_task(_estimate_sd_cli_progress(job, progress_base, progress_span, timeout, real_progress))
     try:
         await asyncio.wait_for(process.wait(), timeout=timeout)
         await asyncio.gather(stdout_task, stderr_task)
@@ -770,6 +771,7 @@ async def _consume_sd_cli_stream(
     progress_base: float,
     progress_span: float,
     seed_hits: list[int] | None = None,
+    real_progress: asyncio.Event | None = None,
 ) -> None:
     if stream is None:
         return
@@ -779,9 +781,9 @@ async def _consume_sd_cli_stream(
         if not chunk:
             break
         text = chunk.decode(errors="replace")
-        pending = _consume_sd_cli_text(job, output_tail, pending + text, progress_base, progress_span, seed_hits)
+        pending = _consume_sd_cli_text(job, output_tail, pending + text, progress_base, progress_span, seed_hits, real_progress)
     if pending.strip():
-        _consume_sd_cli_text(job, output_tail, pending + "\n", progress_base, progress_span, seed_hits)
+        _consume_sd_cli_text(job, output_tail, pending + "\n", progress_base, progress_span, seed_hits, real_progress)
 
 
 def _consume_sd_cli_text(
@@ -791,6 +793,7 @@ def _consume_sd_cli_text(
     progress_base: float,
     progress_span: float,
     seed_hits: list[int] | None = None,
+    real_progress: asyncio.Event | None = None,
 ) -> str:
     normalized = text.replace("\r", "\n")
     parts = normalized.split("\n")
@@ -805,6 +808,8 @@ def _consume_sd_cli_text(
         output_tail.append(line)
         progress = _sd_cli_progress_from_text(line)
         if progress is not None:
+            if real_progress is not None:
+                real_progress.set()
             _apply_sd_cli_progress(job, progress, progress_base, progress_span)
         if seed_hits is not None:
             parsed_seed = _sd_cli_seed_from_text(line)
@@ -843,7 +848,19 @@ def _apply_sd_cli_progress(job: JobRecord, raw_progress: float, progress_base: f
     job.progress = current.progress
 
 
-async def _estimate_sd_cli_progress(job: JobRecord, progress_base: float, progress_span: float, timeout: int) -> None:
+async def _estimate_sd_cli_progress(
+    job: JobRecord,
+    progress_base: float,
+    progress_span: float,
+    timeout: int,
+    real_progress: asyncio.Event | None = None,
+) -> None:
+    if real_progress is not None:
+        try:
+            await asyncio.wait_for(real_progress.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            pass
+        return
     estimated_seconds = _estimated_sd_cli_seconds(job)
     started = asyncio.get_running_loop().time()
     while True:

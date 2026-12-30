@@ -19,7 +19,7 @@ import { MAX_COMPARE_TARGETS, openCompareWithTargets } from '../lib/compare/comp
 import type { CompareTarget } from '../lib/compare/types'
 import {
   buildPromptEditorState, clearMatrixPromptDraft, isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue,
-  loadMatrixPromptDraft, MATRIX_MAX_COMBOS,
+  loadMatrixPromptDraft, MATRIX_MAX_COMBOS, MATRIX_MAX_PROMPT_ROWS,
   matrixCombos, matrixComboCount, matrixImageOutput, matrixModelLabel as modelLabel, matrixTemplatePayload,
   parseValueTokens, resolveCellSeed, resolveNegativeTexts, sameAxes, saveMatrixPromptDraft,
   type MatrixAxes, type MatrixGroup, type MatrixPromptEditorState, type MatrixPromptPair,
@@ -457,13 +457,20 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
     seeds,
   }), [promptPairs, selectedModels, selectedSamplers, steps, cfgs, seeds])
 
+  const promptLimitReached = prompts.length >= MATRIX_MAX_PROMPT_ROWS
+  const negativeLimitReached = negatives.length >= MATRIX_MAX_PROMPT_ROWS
   const addPrompt = () => {
+    if (prompts.length >= MATRIX_MAX_PROMPT_ROWS) return
     setPrompts(prev => [...prev, ''])
     setNegSelections(prev => [...prev, prev.length ? [...prev[prev.length - 1]] : [0]])
   }
   const removePrompt = (index: number) => {
     setPrompts(prev => prev.filter((_, i) => i !== index))
     setNegSelections(prev => prev.filter((_, i) => i !== index))
+  }
+  const addNegative = () => {
+    if (negatives.length >= MATRIX_MAX_PROMPT_ROWS) return
+    setNegatives(prev => [...prev, ''])
   }
   const removeNegative = (index: number) => {
     setNegatives(prev => prev.filter((_, i) => i !== index))
@@ -641,7 +648,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
               <span className="text-xs text-muted-foreground">{t.matrixPromptEditable}</span>
               <span className="ml-auto text-xs text-muted-foreground">{shownWidth}×{shownHeight}</span>
             </div>
-            <div className="grid gap-1.5">
+            <div className="-m-1 grid max-h-80 gap-1.5 overflow-y-auto p-1">
               {prompts.map((prompt, index) => (
                 <div key={index} className="flex items-stretch gap-1.5">
                   <Textarea
@@ -673,15 +680,23 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
                 </div>
               ))}
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-1.5 h-7 w-fit px-2 text-xs"
-              onClick={addPrompt}
-            >
-              <Plus size={13} />{t.matrixAddPrompt}
-            </Button>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 w-fit px-2 text-xs"
+                disabled={promptLimitReached}
+                onClick={addPrompt}
+              >
+                <Plus size={13} />{t.matrixAddPrompt}
+              </Button>
+              {promptLimitReached && (
+                <span className="text-xs text-muted-foreground">
+                  {t.matrixPromptLimit.replace('{n}', String(MATRIX_MAX_PROMPT_ROWS))}
+                </span>
+              )}
+            </div>
             <div className="mt-2 rounded-md border">
               <button
                 type="button"
@@ -696,39 +711,49 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
               </button>
               {negOpen && (
                 <div className="grid gap-1.5 border-t p-2">
-                  {negatives.map((negative, index) => (
-                    <div key={index} className="flex items-stretch gap-1.5">
-                      <Textarea
-                        value={negative}
-                        onChange={e => setNegatives(prev => prev.map((item, i) => (i === index ? e.target.value : item)))}
-                        className="max-h-20 min-h-[44px] flex-1 resize-none text-xs"
-                        rows={2}
-                        placeholder={`${t.negativePrompt} ${index + 1}`}
-                      />
-                      {negatives.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="h-auto min-h-[44px] w-7 shrink-0 text-muted-foreground"
-                          onClick={() => removeNegative(index)}
-                          aria-label={t.matrixRemoveNegativePrompt}
-                          title={t.matrixRemoveNegativePrompt}
-                        >
-                          <X size={13} />
-                        </Button>
-                      )}
-                    </div>
-                  ))}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 w-fit px-2 text-xs"
-                    onClick={() => setNegatives(prev => [...prev, ''])}
-                  >
-                    <Plus size={13} />{t.matrixAddNegativePrompt}
-                  </Button>
+                  <div className="-m-1 grid max-h-60 gap-1.5 overflow-y-auto p-1">
+                    {negatives.map((negative, index) => (
+                      <div key={index} className="flex items-stretch gap-1.5">
+                        <Textarea
+                          value={negative}
+                          onChange={e => setNegatives(prev => prev.map((item, i) => (i === index ? e.target.value : item)))}
+                          className="max-h-20 min-h-[44px] flex-1 resize-none text-xs"
+                          rows={2}
+                          placeholder={`${t.negativePrompt} ${index + 1}`}
+                        />
+                        {negatives.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            className="h-auto min-h-[44px] w-7 shrink-0 text-muted-foreground"
+                            onClick={() => removeNegative(index)}
+                            aria-label={t.matrixRemoveNegativePrompt}
+                            title={t.matrixRemoveNegativePrompt}
+                          >
+                            <X size={13} />
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 w-fit px-2 text-xs"
+                      disabled={negativeLimitReached}
+                      onClick={addNegative}
+                    >
+                      <Plus size={13} />{t.matrixAddNegativePrompt}
+                    </Button>
+                    {negativeLimitReached && (
+                      <span className="text-xs text-muted-foreground">
+                        {t.matrixNegativeLimit.replace('{n}', String(MATRIX_MAX_PROMPT_ROWS))}
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

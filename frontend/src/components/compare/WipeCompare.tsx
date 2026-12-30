@@ -182,13 +182,14 @@ export default function WipeCompare({
         onKeyDown={onKeyDown}
         style={{ left: '50%', touchAction: 'none' }}
         className={cn(
-          'absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2 cursor-ew-resize bg-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]',
-          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+          'group absolute top-0 bottom-0 z-10 w-[2px] -translate-x-1/2 cursor-ew-resize bg-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]',
+          'focus-visible:outline-none',
         )}
       >
         <span
           className={cn(
             'absolute top-1/2 left-1/2 grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-white text-slate-700 shadow-md',
+            'group-focus-visible:ring-2 group-focus-visible:ring-primary group-focus-visible:ring-offset-2',
             dragging && 'scale-110',
           )}
         >

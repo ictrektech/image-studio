@@ -193,7 +193,7 @@ export default function TemplateDialog({
     const samplerValue = String(payload.sampler ?? '')
     const otherKeys = Object.keys(payload).filter(key => !EDITABLE_KEYS.has(key))
     return (
-      <div className="flex max-h-[68vh] flex-col gap-3 overflow-y-auto pr-0.5">
+      <div className="-m-1 flex max-h-[68vh] flex-col gap-3 overflow-y-auto p-1">
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             <span>{t.templateNameLabel}</span>

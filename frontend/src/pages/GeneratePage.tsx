@@ -166,7 +166,7 @@ function ModelPicker({ value, remote, local, onPick, t, dotClass }: {
             className="h-8 text-xs"
           />
         </div>
-        <div className="max-h-72 overflow-y-auto py-1">
+        <div className="-mx-0.5 max-h-72 overflow-y-auto px-1.5 py-1">
           {remoteRows.length > 0 && (
             <div>
               <p className="px-2 py-1 text-xs font-semibold text-muted-foreground">{t.vRouterCloudModels}</p>
@@ -236,7 +236,7 @@ function ParamChecks({ label, checked, onCheckedChange, disabled }: {
 function ParamSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Collapsible className="mt-3 overflow-hidden rounded-lg border bg-card">
-      <CollapsibleTrigger className="group flex min-h-[42px] w-full items-center justify-between gap-2.5 px-2.5 text-xs font-bold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-b data-[state=open]:border-border data-[state=open]:bg-secondary">
+      <CollapsibleTrigger className="group flex min-h-[42px] w-full items-center justify-between gap-2.5 px-2.5 text-xs font-bold text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:border-b data-[state=open]:border-border data-[state=open]:bg-secondary">
         <span>{title}</span>
         <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
       </CollapsibleTrigger>
@@ -1219,7 +1219,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
         </MessageScrollerProvider>
 
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-        <div className="relative shrink-0 px-4 pt-1">
+        <div className="relative shrink-0 px-4 py-1">
           {supportsInit && (
             <input
               ref={fileInputRef}

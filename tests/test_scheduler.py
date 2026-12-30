@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch, AsyncMock, Mock
 from fastapi import HTTPException
 from app.config import settings
+from app.services import scheduler
 from app.services.scheduler import RUNTIME_PARAMETER_FIELDS, _atomic, _authorize, _path, model_id, runtime_parameters, validate_limits
 from app.models import JobRecord
 
@@ -121,6 +122,11 @@ class SchedulerAdapterTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=3) as pool:
                 list(pool.map(writer, enumerate(paths)))
             self.assertEqual([json.loads(p.read_text())["file"] for p in paths], [0, 1, 2])
+
+    def test_worker_lease_includes_grace_for_nfs_model_loading(self):
+        self.assertEqual(scheduler._worker_lease_seconds({"lease_seconds": 30}), 75)
+        self.assertEqual(scheduler._worker_lease_seconds({}), 75)
+        self.assertEqual(scheduler._worker_lease_seconds({"lease_seconds": 120}), 90)
 
 
 class AdapterCancellationTests(unittest.IsolatedAsyncioTestCase):

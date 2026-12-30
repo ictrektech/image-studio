@@ -23,6 +23,11 @@ _locks: dict[str, asyncio.Lock] = {}
 _submission_lock = asyncio.Lock()
 RUNTIME_PARAMETER_FIELDS = ("weight_type", "tensor_type_rules", "cache_mode", "cache_option", "qwen_image_layers", "vae_tiling", "vae_tile_size", "vae_tile_overlap", "temporal_tiling", "temporal_tile_frames", "temporal_tile_overlap", "max_vram", "stream_layers", "auto_fit", "clip_on_cpu", "offload_to_cpu", "vae_cpu_fallback", "backend", "params_backend")
 APPLICATION_PARAMETER_POLICY = {"policy": "application"}
+# The V-Scheduler status probe can briefly close the channel while a remote
+# worker loads model weights over NFS. Give the native process grace beyond
+# the controller's 30s lease so a transient channel conflict does not kill it.
+WORKER_LEASE_GRACE_SECONDS = 45
+WORKER_LEASE_MAX_SECONDS = 90
 
 
 def _atomic(path: Path, value: dict, *, durable: bool = True) -> None:
@@ -317,6 +322,11 @@ def _lease(path: Path, seconds: int) -> None:
     _atomic(path.with_suffix(".lease"), {"deadline": time.monotonic() + seconds}, durable=False)
 
 
+def _worker_lease_seconds(body: dict) -> int:
+    requested = max(1, int(body.get("lease_seconds", 30)))
+    return min(WORKER_LEASE_MAX_SECONDS, requested + WORKER_LEASE_GRACE_SECONDS)
+
+
 def _marker(path: Path) -> dict:
     return _read(path.with_suffix(".process"))
 
@@ -395,7 +405,7 @@ async def execute(attempt: str, body: dict, authorization: str = Header(default=
                     raise HTTPException(409, "job unavailable")
                 return await start_remote(attempt, job, body, old)
             if old["status"] == "running" and attempt in _executions and not _executions[attempt].done():
-                _lease(path, min(30, int(body.get("lease_seconds", 30))))
+                _lease(path, _worker_lease_seconds(body))
             return await inspect(attempt, body, authorization)
         parameters = body.get("parameters") or {}
         user, job_id = parameters.get("user_key", ""), parameters.get("job_id", "")
@@ -428,7 +438,7 @@ async def execute(attempt: str, body: dict, authorization: str = Header(default=
             save_job(job)
             return await start_remote(attempt, job, body, record)
         _atomic(path, record)
-        _lease(path, min(30, int(body.get("lease_seconds", 30))))
+        _lease(path, _worker_lease_seconds(body))
         job.metadata["scheduler_attempt_id"] = attempt
         job.metadata["_scheduler_lease_path"] = str(path.with_suffix(".lease"))
         save_job(job)

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { GeneratePayload, JobRecord } from '../../api/client'
 import {
-  buildPromptEditorState, expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue, loadMatrixGroups,
-  MATRIX_GROUP_STORAGE_KEY, MATRIX_MAX_COMBOS, MatrixError, matrixCombos, matrixComboCount,
-  matrixTemplatePayload, parseValueTokens, resolveNegativeTexts, sameAxes, saveMatrixGroup,
+  buildPromptEditorState, clearMatrixPromptDraft, expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue,
+  loadMatrixGroups, loadMatrixPromptDraft, MATRIX_GROUP_STORAGE_KEY, MATRIX_MAX_COMBOS, MATRIX_MAX_PROMPT_ROWS,
+  MATRIX_PROMPT_DRAFT_STORAGE_KEY, MatrixError, matrixCombos, matrixComboCount, matrixTemplatePayload,
+  parseValueTokens, resolveNegativeTexts, sameAxes, saveMatrixGroup, saveMatrixPromptDraft,
   type MatrixAxes, type MatrixGroup,
 } from './matrix'
 
@@ -67,6 +68,15 @@ function basePayload(overrides: Partial<GeneratePayload> = {}): GeneratePayload 
     backend: '',
     params_backend: '',
     ...overrides,
+  }
+}
+
+function memoryStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
+  const map = new Map<string, string>()
+  return {
+    getItem: key => map.get(key) ?? null,
+    setItem: (key, value) => { map.set(key, value) },
+    removeItem: key => { map.delete(key) },
   }
 }
 
@@ -257,17 +267,39 @@ describe('matrix prompt editor state', () => {
     expect(resolveNegativeTexts([], ['bad'])).toEqual([''])
   })
 
+  it('saves and loads a prompt draft for the same scope only', () => {
+    const storage = memoryStorage()
+    const state = {
+      prompts: ['a cat', 'a dog'],
+      negatives: ['blurry'],
+      selections: [[-1, 0], [0]],
+    }
+    saveMatrixPromptDraft(storage, 'g1', state)
+    expect(loadMatrixPromptDraft(storage, 'g1')).toEqual(state)
+    expect(loadMatrixPromptDraft(storage, 'g2')).toBeNull()
+    clearMatrixPromptDraft(storage)
+    expect(loadMatrixPromptDraft(storage, 'g1')).toBeNull()
+  })
+
+  it('ignores malformed drafts and drafts over the row limit', () => {
+    const storage = memoryStorage()
+    storage.setItem(MATRIX_PROMPT_DRAFT_STORAGE_KEY, JSON.stringify({ scopeId: '', prompts: ['a'], negatives: ['b'] }))
+    expect(loadMatrixPromptDraft(storage, '')).toBeNull()
+    storage.setItem(MATRIX_PROMPT_DRAFT_STORAGE_KEY, JSON.stringify({
+      scopeId: '', prompts: ['a'], negatives: ['b'], selections: [['x']],
+    }))
+    expect(loadMatrixPromptDraft(storage, '')).toBeNull()
+    storage.setItem(MATRIX_PROMPT_DRAFT_STORAGE_KEY, JSON.stringify({
+      scopeId: '',
+      prompts: Array.from({ length: MATRIX_MAX_PROMPT_ROWS + 1 }, () => 'p'),
+      negatives: [''],
+      selections: Array.from({ length: MATRIX_MAX_PROMPT_ROWS + 1 }, () => [-1]),
+    }))
+    expect(loadMatrixPromptDraft(storage, '')).toBeNull()
+  })
 })
 
 describe('matrix group storage', () => {
-  function memoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
-    const map = new Map<string, string>()
-    return {
-      getItem: key => map.get(key) ?? null,
-      setItem: (key, value) => { map.set(key, value) },
-    }
-  }
-
   const group = (id: string): MatrixGroup => ({
     id,
     createdAt: '2026-01-01T00:00:00Z',

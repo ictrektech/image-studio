@@ -1,7 +1,9 @@
 import type { GeneratePayload, JobRecord, ModelInfo } from '../../api/client'
 
 export const MATRIX_MAX_COMBOS = 24
+export const MATRIX_MAX_PROMPT_ROWS = 24
 export const MATRIX_GROUP_STORAGE_KEY = 'image-studio.matrix.groups'
+export const MATRIX_PROMPT_DRAFT_STORAGE_KEY = 'image-studio.matrix.prompt-draft'
 const MAX_GROUPS = 20
 
 export interface MatrixPromptPair {
@@ -289,7 +291,63 @@ export function matrixGroupBasePayload(group: MatrixGroup, fallback: GeneratePay
   }
 }
 
-type MatrixStorage = Pick<Storage, 'getItem' | 'setItem'>
+type MatrixStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+function normalizePromptEditorState(value: unknown): MatrixPromptEditorState | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Partial<MatrixPromptEditorState>
+  if (!Array.isArray(raw.prompts) || !Array.isArray(raw.negatives) || !Array.isArray(raw.selections)) return null
+  if (!raw.prompts.length || raw.prompts.length > MATRIX_MAX_PROMPT_ROWS) return null
+  if (!raw.negatives.length || raw.negatives.length > MATRIX_MAX_PROMPT_ROWS) return null
+  const prompts = raw.prompts.filter((item): item is string => typeof item === 'string')
+  const negatives = raw.negatives.filter((item): item is string => typeof item === 'string')
+  if (prompts.length !== raw.prompts.length || negatives.length !== raw.negatives.length) return null
+  if (raw.selections.length !== prompts.length) return null
+  const selections = raw.selections.map(item => (
+    Array.isArray(item) && item.every(index => typeof index === 'number' && Number.isInteger(index))
+      ? [...item]
+      : null
+  ))
+  if (selections.some(item => item === null)) return null
+  return { prompts, negatives, selections: selections as number[][] }
+}
+
+/** 读取未提交的提示词列表草稿；只接受当前分组作用域的草稿。 */
+export function loadMatrixPromptDraft(
+  storage: MatrixStorage | null,
+  scopeId: string,
+): MatrixPromptEditorState | null {
+  if (!storage) return null
+  try {
+    const raw = storage.getItem(MATRIX_PROMPT_DRAFT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { scopeId?: unknown } | null
+    if (!parsed || typeof parsed !== 'object' || parsed.scopeId !== scopeId) return null
+    return normalizePromptEditorState(parsed)
+  } catch {
+    return null
+  }
+}
+
+export function saveMatrixPromptDraft(
+  storage: MatrixStorage | null,
+  scopeId: string,
+  state: MatrixPromptEditorState,
+): void {
+  try {
+    storage?.setItem(MATRIX_PROMPT_DRAFT_STORAGE_KEY, JSON.stringify({ scopeId, ...state }))
+  } catch {
+    // 存储不可用时忽略；本次会话内的提示词列表仍然可用。
+  }
+}
+
+export function clearMatrixPromptDraft(storage: MatrixStorage | null): void {
+  try {
+    storage?.removeItem(MATRIX_PROMPT_DRAFT_STORAGE_KEY)
+  } catch {
+    // 存储不可用时忽略。
+  }
+}
 
 /** 兼容旧分组：旧格式把种子放在 group.seed，axes 没有 seeds，也没有 prompt 等字段。 */
 function normalizeGroup(value: unknown): MatrixGroup | null {

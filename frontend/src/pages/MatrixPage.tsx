@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bookmark, ChevronDown, Download, GitCompareArrows, Plus, SquareCheck, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
@@ -18,10 +18,11 @@ import { messages } from '../i18n'
 import { MAX_COMPARE_TARGETS, openCompareWithTargets } from '../lib/compare/compareStore'
 import type { CompareTarget } from '../lib/compare/types'
 import {
-  buildPromptEditorState, isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS,
+  buildPromptEditorState, clearMatrixPromptDraft, isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue,
+  loadMatrixPromptDraft, MATRIX_MAX_COMBOS,
   matrixCombos, matrixComboCount, matrixImageOutput, matrixModelLabel as modelLabel, matrixTemplatePayload,
-  parseValueTokens, resolveCellSeed, resolveNegativeTexts, sameAxes, type MatrixAxes, type MatrixGroup,
-  type MatrixPromptPair,
+  parseValueTokens, resolveCellSeed, resolveNegativeTexts, sameAxes, saveMatrixPromptDraft,
+  type MatrixAxes, type MatrixGroup, type MatrixPromptEditorState, type MatrixPromptPair,
 } from '../lib/matrix/matrix'
 import { analyzeMatrixRun, isJobCancelled, type MatrixRunAction } from '../lib/matrix/runControl'
 import { buildMatrixExportPlan } from '../lib/matrix/exportPlan'
@@ -320,6 +321,13 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
   const [templateSaving, setTemplateSaving] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [confirmRunAction, setConfirmRunAction] = useState<MatrixRunAction | null>(null)
+  const hydratedEditorRef = useRef<{
+    scopeId: string
+    prompts: string[]
+    negatives: string[]
+    selections: number[][]
+  } | null>(null)
+  const hydratingRef = useRef(false)
 
   const selectedCount = selected.length
   const isSelected = (jobId: string, filename: string) => selected.some(
@@ -367,8 +375,11 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
     }
   }
 
-  // 进入页面或切换分组时，用该分组的参数回填；没有分组时用生成页当前参数。
+  // 进入页面或切换分组时，用该分组参数回填；提示词列表优先恢复未提交的草稿。
   useEffect(() => {
+    const storage = typeof window === 'undefined' ? null : window.localStorage
+    const scopeId = activeGroup?.id || ''
+    let editor: MatrixPromptEditorState
     if (activeGroup) {
       setSeeds(activeGroup.axes.seeds)
       setSelectedModels(activeGroup.axes.models)
@@ -377,15 +388,11 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
       setCfgs(activeGroup.axes.cfgs)
       setWidth(activeGroup.width || DEFAULT_SIZE)
       setHeight(activeGroup.height || DEFAULT_SIZE)
-      const editor = buildPromptEditorState(
+      editor = buildPromptEditorState(
         activeGroup.axes.promptPairs,
         activeGroup.prompt || payload.prompt,
         activeGroup.prompt ? activeGroup.negative_prompt : payload.negative_prompt,
       )
-      setPrompts(editor.prompts)
-      setNegatives(editor.negatives)
-      setNegSelections(editor.selections)
-      setNegOpen(false)
     } else {
       setSeeds([payload.seed])
       setSelectedModels([`${payload.model_key}::${payload.model_variant}`])
@@ -394,16 +401,41 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
       setCfgs([payload.cfg_scale])
       setWidth(DEFAULT_SIZE)
       setHeight(DEFAULT_SIZE)
-      setPrompts([payload.prompt])
-      setNegatives([payload.negative_prompt])
-      setNegSelections([[0]])
-      setNegOpen(false)
+      editor = buildPromptEditorState([], payload.prompt, payload.negative_prompt)
     }
+    const draft = loadMatrixPromptDraft(storage, scopeId)
+    if (!draft) clearMatrixPromptDraft(storage)
+    const next = draft ?? editor
+    hydratedEditorRef.current = {
+      scopeId,
+      prompts: next.prompts,
+      negatives: next.negatives,
+      selections: next.selections,
+    }
+    hydratingRef.current = true
+    setPrompts(next.prompts)
+    setNegatives(next.negatives)
+    setNegSelections(next.selections)
+    setNegOpen(false)
     setError('')
     setSelecting(false)
     setSelected([])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeGroup?.id])
+
+  // 用户改动提示词列表后保存草稿；刷新或再次进入矩阵页时恢复，提交后按新分组覆盖。
+  useEffect(() => {
+    if (hydratingRef.current) {
+      hydratingRef.current = false
+      return
+    }
+    if (typeof window === 'undefined') return
+    const scopeId = activeGroup?.id || ''
+    const hydrated = hydratedEditorRef.current
+    if (!hydrated || hydrated.scopeId !== scopeId) return
+    if (prompts === hydrated.prompts && negatives === hydrated.negatives && negSelections === hydrated.selections) return
+    saveMatrixPromptDraft(window.localStorage, scopeId, { prompts, negatives, selections: negSelections })
+  }, [prompts, negatives, negSelections, activeGroup?.id])
 
   const promptPairs = useMemo<MatrixPromptPair[]>(() => {
     const pairs: MatrixPromptPair[] = []

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from contextlib import ExitStack
 from pathlib import Path
@@ -22,6 +23,7 @@ from app.services.weight_transfers import MAX_CHUNK_BYTES, WeightFile, WeightMan
 
 Progress = Callable[[str, int, int], None]
 _CHANNEL_ERRORS = {"BACKEND_CHANNEL_UNAVAILABLE", "COMPUTE_SCHEDULER_UNAVAILABLE"}
+logger = logging.getLogger("image-studio.compute")
 
 
 @lru_cache(maxsize=1024)
@@ -113,6 +115,7 @@ async def deployment_request(client: httpx.AsyncClient, method: str, path: str, 
     if response.is_error:
         code = envelope.get("code")
         detail = code if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,95}", code) else "COMPUTE_SCHEDULER_REJECTED"
+        logger.warning("compute scheduler rejected %s %s: %s %s", method, path, response.status_code, detail)
         raise HTTPException(response.status_code, detail)
     data = envelope.get("data")
     if envelope.get("code") != "OK" or not isinstance(data, dict):

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from app.config import settings
 from app.models import JobRecord
@@ -228,3 +228,18 @@ class RemoteExecutionTests(_EnterContextCompat, unittest.IsolatedAsyncioTestCase
             self.assertEqual(load_job(job.user_key, job.job_id).outputs, ["output.png"])
             self.assertEqual((job_dir(job.user_key, job.job_id) / "output.png").read_bytes(), image)
             self.assertEqual(calls, ["start", "inspect", "outputs/output.png"])
+
+    async def test_deployment_request_logs_upstream_error_code(self):
+        def reject(request):
+            return httpx.Response(409, json={"code": "BACKEND_STATE_CONFLICT", "msg": "BACKEND_STATE_CONFLICT"})
+
+        async with httpx.AsyncClient(base_url="http://scheduler.test/api/v1/", transport=httpx.MockTransport(reject)) as client:
+            with patch.object(weight_sync.logger, "warning") as warning:
+                with self.assertRaises(HTTPException) as raised:
+                    await weight_sync.deployment_request(client, "POST", "backend-deployments/a/executions/b/start")
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(raised.exception.detail, "BACKEND_STATE_CONFLICT")
+        warning.assert_called_once_with(
+            "compute scheduler rejected %s %s: %s %s",
+            "POST", "backend-deployments/a/executions/b/start", 409, "BACKEND_STATE_CONFLICT",
+        )

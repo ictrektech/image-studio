@@ -404,6 +404,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   const supportsStrength = supportsParam('strength', !isEditModel && !isVideoModel)
   const negativeIgnored = !supportsParam('negative_prompt', activeModel?.runtime?.negative !== false)
   const hasRunning = jobs.some(job => job.status === 'queued' || job.status === 'running')
+  const generating = submitting || hasRunning
   // 上传由后端 worker 异步完成，生成早已结束，必须单独驱动轮询，否则状态会一直停在「上传中」。
   const pendingUploads = hasPendingUploads(jobs)
   const isImg2Img = Boolean((payload.init_job_id && payload.init_filename) || payload.init_input_id)
@@ -659,6 +660,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
   }, [hasRunning, pendingUploads])
 
   const submit = async () => {
+    if (generating) return
     setSubmitting(true)
     setError('')
     try {
@@ -1139,7 +1141,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                 : ''
             return (
               <Fragment key={job.job_id}>
-                <MessageScrollerItem messageId={job.job_id} scrollAnchor>
+                <MessageScrollerItem messageId={job.job_id}>
                   <Message align="end">
                     <MessageContent>
                       <MessageHeader className="justify-end">
@@ -1286,7 +1288,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                   onKeyDown={e => {
                     if (e.key !== 'Enter' || e.shiftKey) return
                     e.preventDefault()
-                    if (payload.prompt.trim() && modelReady && modelUsable && !submitting) void submit()
+                    if (payload.prompt.trim() && modelReady && modelUsable && !generating) void submit()
                   }}
                   placeholder={t.positivePrompt}
                   className="max-h-40 min-h-[60px] p-3 text-sm"
@@ -1324,8 +1326,8 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                       t={t}
                       dotClass={dotColor.dot}
                     />
-                    <InputGroupButton type="submit" size="icon-sm" variant="default" className="rounded-full" disabled={submitting || !modelReady || !modelUsable} aria-label={isVideoModel ? t.submitVideo : t.submit} title={isVideoModel ? t.submitVideo : t.submit}>
-                      {submitting ? <Spinner className="size-3.5" /> : <ArrowUp />}
+                    <InputGroupButton type="submit" size="icon-sm" variant="default" className="rounded-full" disabled={generating || !modelReady || !modelUsable} aria-label={isVideoModel ? t.submitVideo : t.submit} title={isVideoModel ? t.submitVideo : t.submit}>
+                      {generating ? <Spinner className="size-3.5" /> : <ArrowUp />}
                     </InputGroupButton>
                   </div>
                 </InputGroupAddon>

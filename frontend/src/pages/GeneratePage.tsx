@@ -1180,7 +1180,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                           {(job.status === 'queued' || job.status === 'running') && (
                             <div className="flex items-center gap-2 text-xs text-muted-foreground">
                               <Spinner className="size-4" />
-                              <span>{job.status} · {Math.round(job.progress * 100)}%</span>
+                              <span>{job.status} · {job.status === 'running' && job.progress <= 0.1 ? t.jobPreparingModel : `${Math.round(job.progress * 100)}%`}</span>
                               <Progress max={1} value={job.progress} className="w-40" />
                             </div>
                           )}

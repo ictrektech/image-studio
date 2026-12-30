@@ -672,7 +672,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
                       <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">
                         <StatusBadge status={cancelled ? 'cancelled' : job.status}>{cancelled ? t.matrixStateCancelled : job.status}</StatusBadge>
                         {job.status === 'failed' && !cancelled && <span className="line-clamp-2 px-1 text-center text-destructive">{job.error || t.generationFailed}</span>}
-                        {(job.status === 'queued' || job.status === 'running') && <span>{Math.round(job.progress * 100)}%</span>}
+                        {(job.status === 'queued' || job.status === 'running') && <span>{job.status === 'running' && job.progress <= 0.1 ? t.jobPreparingModel : `${Math.round(job.progress * 100)}%`}</span>}
                       </div>
                     ) : (
                       <div className="flex flex-col items-center gap-1 text-xs text-muted-foreground">

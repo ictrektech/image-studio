@@ -4,7 +4,14 @@ export const MATRIX_MAX_COMBOS = 24
 export const MATRIX_GROUP_STORAGE_KEY = 'image-studio.matrix.groups'
 const MAX_GROUPS = 20
 
+export interface MatrixPromptPair {
+  prompt: string
+  negative_prompt: string
+}
+
 export interface MatrixAxes {
+  /** 提示词对轴：每个（正向，负向）对生成一组组合 */
+  promptPairs: MatrixPromptPair[]
   /** 模型引用：`<model_key>::<model_variant>`，与 GeneratePage 的 modelEntryKey 一致 */
   models: string[]
   samplers: string[]
@@ -15,6 +22,8 @@ export interface MatrixAxes {
 }
 
 export interface MatrixCombo {
+  prompt: string
+  negativePrompt: string
   modelRef: string
   sampler: string
   steps: number
@@ -112,12 +121,17 @@ export function parseValueTokens(raw: string, validate: (value: number) => boole
 
 export function matrixCombos(axes: MatrixAxes): MatrixCombo[] {
   const combos: MatrixCombo[] = []
-  for (const modelRef of axes.models) {
-    for (const sampler of axes.samplers) {
-      for (const steps of axes.steps) {
-        for (const cfg of axes.cfgs) {
-          for (const seed of axes.seeds) {
-            combos.push({ modelRef, sampler, steps, cfg, seed })
+  for (const pair of axes.promptPairs) {
+    for (const modelRef of axes.models) {
+      for (const sampler of axes.samplers) {
+        for (const steps of axes.steps) {
+          for (const cfg of axes.cfgs) {
+            for (const seed of axes.seeds) {
+              combos.push({
+                prompt: pair.prompt, negativePrompt: pair.negative_prompt,
+                modelRef, sampler, steps, cfg, seed,
+              })
+            }
           }
         }
       }
@@ -127,18 +141,25 @@ export function matrixCombos(axes: MatrixAxes): MatrixCombo[] {
 }
 
 export function matrixComboCount(axes: MatrixAxes): number {
-  return axes.models.length * axes.samplers.length * axes.steps.length * axes.cfgs.length * axes.seeds.length
+  return axes.promptPairs.length * axes.models.length * axes.samplers.length
+    * axes.steps.length * axes.cfgs.length * axes.seeds.length
 }
 
 function sameList<T>(left: T[], right: T[]): boolean {
   return left.length === right.length && left.every((item, index) => item === right[index])
 }
 
+function samePromptPairs(left: MatrixPromptPair[], right: MatrixPromptPair[]): boolean {
+  return left.length === right.length
+    && left.every((item, index) => item.prompt === right[index]?.prompt
+      && item.negative_prompt === right[index]?.negative_prompt)
+}
+
 /** 两组轴是否完全相同（顺序也一致，因为 jobIds 按 matrixCombos 顺序对应）。 */
 export function sameAxes(left: MatrixAxes, right: MatrixAxes): boolean {
-  return sameList(left.models, right.models) && sameList(left.samplers, right.samplers)
-    && sameList(left.steps, right.steps) && sameList(left.cfgs, right.cfgs)
-    && sameList(left.seeds, right.seeds)
+  return samePromptPairs(left.promptPairs, right.promptPairs) && sameList(left.models, right.models)
+    && sameList(left.samplers, right.samplers) && sameList(left.steps, right.steps)
+    && sameList(left.cfgs, right.cfgs) && sameList(left.seeds, right.seeds)
 }
 
 /** 展开为任务 payload：每个组合带自己的 seed，batch_count 强制 1（否则后端按 seed + i 递增）。 */
@@ -174,6 +195,8 @@ export function matrixTemplatePayload(
 export function matrixComboPayload(base: GeneratePayload, combo: MatrixCombo): GeneratePayload {
   return {
     ...base,
+    prompt: combo.prompt || base.prompt,
+    negative_prompt: combo.negativePrompt,
     ...parseModelRef(combo.modelRef),
     sampler: combo.sampler,
     steps: combo.steps,
@@ -187,6 +210,7 @@ export function expandMatrixPayloads(base: GeneratePayload, axes: MatrixAxes): G
   if (!axes.seeds.length || axes.seeds.some(seed => !Number.isInteger(seed) || seed < -1)) {
     throw new MatrixError('seed')
   }
+  if (!axes.promptPairs.length || axes.promptPairs.some(pair => !pair.prompt.trim())) throw new MatrixError('empty')
   const combos = matrixCombos(axes)
   if (!combos.length) throw new MatrixError('empty')
   if (combos.length > MATRIX_MAX_COMBOS) throw new MatrixError('limit', combos.length)
@@ -200,6 +224,57 @@ export function applyMatrixCompute(payload: GeneratePayload, compute?: MatrixCom
     return { ...payload, compute_deployment_id: compute?.deployment_id || '' }
   }
   return { ...payload, ...compute.runtime_parameters, compute_deployment_id: compute.deployment_id }
+}
+
+/** 把负向选择索引换成去空格后的文本；-1 或空白项表示无负向，空选择回退为无负向。 */
+export function resolveNegativeTexts(selection: number[], negatives: string[]): string[] {
+  const texts: string[] = []
+  for (const index of selection) {
+    const text = index < 0 ? '' : (negatives[index] ?? '').trim()
+    if (!texts.includes(text)) texts.push(text)
+  }
+  if (!texts.length) texts.push('')
+  return texts
+}
+
+export interface MatrixPromptEditorState {
+  prompts: string[]
+  negatives: string[]
+  selections: number[][]
+}
+
+/** 从提示词对快照恢复编辑器状态：同一正向的多个负向合并成一行多选。 */
+export function buildPromptEditorState(
+  pairs: MatrixPromptPair[],
+  fallbackPrompt: string,
+  fallbackNegative: string,
+): MatrixPromptEditorState {
+  const source = pairs.length ? pairs : [{ prompt: fallbackPrompt, negative_prompt: fallbackNegative }]
+  const negatives: string[] = []
+  for (const pair of source) {
+    const negative = pair.negative_prompt
+    if (negative.trim() && !negatives.includes(negative)) negatives.push(negative)
+  }
+  const placeholder = negatives.length === 0
+  if (placeholder) negatives.push('')
+  const prompts: string[] = []
+  const selections: number[][] = []
+  for (const pair of source) {
+    let index = prompts.indexOf(pair.prompt)
+    if (index === -1) {
+      prompts.push(pair.prompt)
+      selections.push([])
+      index = selections.length - 1
+    }
+    const negative = pair.negative_prompt
+    const selectedIndex = negative.trim() ? negatives.indexOf(negative) : (placeholder ? 0 : -1)
+    if (!selections[index].includes(selectedIndex)) selections[index].push(selectedIndex)
+  }
+  if (!prompts.length) {
+    prompts.push(fallbackPrompt)
+    selections.push([0])
+  }
+  return { prompts, negatives, selections }
 }
 
 /** 重试/恢复使用的基础参数：优先用分组快照；旧分组回退到分组字段加当前表单其余默认值。 */
@@ -237,14 +312,34 @@ function normalizeGroup(value: unknown): MatrixGroup | null {
   const compute = rawCompute && typeof rawCompute === 'object' && typeof rawCompute.deployment_id === 'string'
     ? rawCompute
     : undefined
+  const anyAxes = axes as Partial<MatrixAxes> & { prompts?: unknown }
+  const rawPairs = Array.isArray(anyAxes.promptPairs)
+    ? anyAxes.promptPairs.filter((item): item is MatrixPromptPair => (
+      Boolean(item) && typeof item === 'object'
+      && typeof (item as MatrixPromptPair).prompt === 'string'
+      && typeof (item as MatrixPromptPair).negative_prompt === 'string'
+    ))
+    : []
+  const prompt = typeof group.prompt === 'string' ? group.prompt : ''
+  const negativePrompt = typeof group.negative_prompt === 'string' ? group.negative_prompt : ''
+  const savedPrompts = !rawPairs.length && Array.isArray(anyAxes.prompts)
+    ? anyAxes.prompts.filter((item): item is string => typeof item === 'string')
+    : []
+  const fallbackPrompt = prompt.trim() || basePayload?.prompt || ''
+  const fallbackNegative = (negativePrompt.trim() || basePayload?.negative_prompt || '').trim()
+  const promptPairs = rawPairs.length
+    ? rawPairs.map(pair => ({ prompt: pair.prompt.trim(), negative_prompt: pair.negative_prompt.trim() }))
+    : (savedPrompts.length ? savedPrompts : [fallbackPrompt])
+      .map(item => ({ prompt: item.trim(), negative_prompt: fallbackNegative }))
   return {
     id: group.id,
     createdAt: group.createdAt,
-    prompt: typeof group.prompt === 'string' ? group.prompt : '',
-    negative_prompt: typeof group.negative_prompt === 'string' ? group.negative_prompt : '',
+    prompt: promptPairs[0]?.prompt || prompt,
+    negative_prompt: promptPairs[0]?.negative_prompt ?? negativePrompt,
     width: typeof group.width === 'number' ? group.width : 0,
     height: typeof group.height === 'number' ? group.height : 0,
     axes: {
+      promptPairs,
       models: axes.models,
       samplers: axes.samplers,
       steps: axes.steps,

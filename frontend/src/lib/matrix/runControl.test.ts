@@ -19,7 +19,7 @@ function group(jobIds: string[], attempted?: boolean[]): MatrixGroup {
     negative_prompt: '',
     width: 512,
     height: 512,
-    axes: { models: ['sd15::'], samplers: ['euler_a'], steps: [20], cfgs: [7], seeds: jobIds.map((_, i) => i) },
+    axes: { promptPairs: [{ prompt: 'a cat', negative_prompt: '' }], models: ['sd15::'], samplers: ['euler_a'], steps: [20], cfgs: [7], seeds: jobIds.map((_, i) => i) },
     jobIds,
     ...(attempted ? { attempted } : {}),
   }

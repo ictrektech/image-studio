@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bookmark, ChevronDown, Download, GitCompareArrows, SquareCheck, X } from 'lucide-react'
+import { Bookmark, ChevronDown, Download, GitCompareArrows, Plus, SquareCheck, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -18,9 +18,10 @@ import { messages } from '../i18n'
 import { MAX_COMPARE_TARGETS, openCompareWithTargets } from '../lib/compare/compareStore'
 import type { CompareTarget } from '../lib/compare/types'
 import {
-  isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS,
+  buildPromptEditorState, isCfgUnsupportedModel, isCfgValue, isSeedValue, isStepsValue, MATRIX_MAX_COMBOS,
   matrixCombos, matrixComboCount, matrixImageOutput, matrixModelLabel as modelLabel, matrixTemplatePayload,
-  parseValueTokens, resolveCellSeed, sameAxes, type MatrixAxes, type MatrixGroup,
+  parseValueTokens, resolveCellSeed, resolveNegativeTexts, sameAxes, type MatrixAxes, type MatrixGroup,
+  type MatrixPromptPair,
 } from '../lib/matrix/matrix'
 import { analyzeMatrixRun, isJobCancelled, type MatrixRunAction } from '../lib/matrix/runControl'
 import { buildMatrixExportPlan } from '../lib/matrix/exportPlan'
@@ -46,6 +47,97 @@ function formatTime(iso: string): string {
   } catch {
     return iso
   }
+}
+
+/** 负向提示词选择器：正向提示词右侧，多选负向提示词，含“无负向”。 */
+function NegativePicker({ negatives, selected, onChange, t }: {
+  negatives: string[]
+  selected: number[]
+  onChange: (next: number[]) => void
+  t: Dict
+}) {
+  const [open, setOpen] = useState(false)
+  const available = negatives
+    .map((text, index) => ({ index, text: text.trim() }))
+    .filter(item => Boolean(item.text))
+  const picked = selected.filter(index => index >= 0 && Boolean(negatives[index]?.trim()))
+  const includesNone = selected.includes(-1)
+    || selected.some(index => index >= 0 && !negatives[index]?.trim())
+    || picked.length === 0
+  const optionCount = picked.length + (includesNone ? 1 : 0)
+  const summary = picked.length === 0
+    ? t.matrixNegativeNone
+    : picked.length === 1
+      ? (includesNone
+        ? `${t.matrixNegativeNone} + ${negatives[picked[0]].trim()}`
+        : negatives[picked[0]].trim())
+      : t.matrixNegativesCount.replace('{n}', String(optionCount))
+
+  /** 规范化当前选择：空白负向项并到 -1，去掉重复，至少保留一项。 */
+  const canonicalSelection = (): number[] => {
+    const next: number[] = []
+    for (const item of selected) {
+      const value = item < 0 || !negatives[item]?.trim() ? -1 : item
+      if (!next.includes(value)) next.push(value)
+    }
+    return next.length ? next : [-1]
+  }
+  const toggleNegative = (index: number, checked: boolean) => {
+    const base = canonicalSelection()
+    const next = checked ? [...new Set([...base, index])] : base.filter(item => item !== index)
+    onChange(next.length ? next : [-1])
+  }
+  const toggleNone = (checked: boolean) => {
+    const base = canonicalSelection()
+    const next = checked ? [...new Set([...base, -1])] : base.filter(item => item !== -1)
+    onChange(next.length ? next : [-1])
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-auto min-h-[52px] w-[104px] shrink-0 flex-col items-start justify-center gap-0.5 rounded-md px-2 py-1 text-left text-[11px] font-normal"
+          aria-label={t.negativePrompt}
+          title={t.negativePrompt}
+        >
+          <span className="text-[10px] leading-none text-muted-foreground">{t.negativePrompt}</span>
+          <span className={cn(
+            'flex w-full items-center justify-between gap-1 leading-tight',
+            picked.length === 0 && 'text-muted-foreground',
+          )}>
+            <span className="min-w-0 flex-1 truncate">{summary}</span>
+            <ChevronDown size={12} className="shrink-0 text-muted-foreground" />
+          </span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(300px,calc(100vw-2rem))] p-2">
+        <div className="-m-1 grid max-h-64 gap-1 overflow-y-auto p-1">
+          <label className="flex items-start gap-2 rounded px-1 py-1 text-xs hover:bg-secondary">
+            <Checkbox
+              checked={includesNone}
+              onCheckedChange={checked => toggleNone(checked === true)}
+            />
+            <span>{t.matrixNegativeNone}</span>
+          </label>
+          {available.map(item => (
+            <label key={item.index} className="flex items-start gap-2 rounded px-1 py-1 text-xs hover:bg-secondary">
+              <Checkbox
+                checked={picked.includes(item.index)}
+                onCheckedChange={checked => toggleNegative(item.index, checked === true)}
+              />
+              <span className="line-clamp-2 break-words">{item.text}</span>
+            </label>
+          ))}
+          {available.length === 0 && (
+            <span className="px-1 py-2 text-xs text-muted-foreground">{t.matrixNoNegatives}</span>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 function ToggleList({ options, selected, onChange, placeholder, t }: {
@@ -85,7 +177,7 @@ function ToggleList({ options, selected, onChange, placeholder, t }: {
           placeholder={t.matrixSearchPlaceholder}
           className="mb-2 h-8 text-xs"
         />
-        <div className="grid max-h-64 gap-1.5 overflow-y-auto">
+        <div className="-m-1 grid max-h-64 gap-1.5 overflow-y-auto p-1">
           {filtered.length === 0 && <span className="px-1 py-2 text-xs text-muted-foreground">{t.matrixNoMatch}</span>}
           {filtered.map(option => (
             <label key={option.value} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-secondary">
@@ -216,8 +308,10 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
   const [cfgs, setCfgs] = useState<number[]>([])
   const [width, setWidth] = useState(DEFAULT_SIZE)
   const [height, setHeight] = useState(DEFAULT_SIZE)
-  const [promptText, setPromptText] = useState('')
-  const [negativeText, setNegativeText] = useState('')
+  const [prompts, setPrompts] = useState<string[]>([''])
+  const [negatives, setNegatives] = useState<string[]>([''])
+  const [negSelections, setNegSelections] = useState<number[][]>([[0]])
+  const [negOpen, setNegOpen] = useState(false)
   const [error, setError] = useState('')
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<{ target: CompareTarget; template: Partial<GeneratePayload> }[]>([])
@@ -283,8 +377,15 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
       setCfgs(activeGroup.axes.cfgs)
       setWidth(activeGroup.width || DEFAULT_SIZE)
       setHeight(activeGroup.height || DEFAULT_SIZE)
-      setPromptText(activeGroup.prompt || payload.prompt)
-      setNegativeText(activeGroup.prompt ? activeGroup.negative_prompt : payload.negative_prompt)
+      const editor = buildPromptEditorState(
+        activeGroup.axes.promptPairs,
+        activeGroup.prompt || payload.prompt,
+        activeGroup.prompt ? activeGroup.negative_prompt : payload.negative_prompt,
+      )
+      setPrompts(editor.prompts)
+      setNegatives(editor.negatives)
+      setNegSelections(editor.selections)
+      setNegOpen(false)
     } else {
       setSeeds([payload.seed])
       setSelectedModels([`${payload.model_key}::${payload.model_variant}`])
@@ -293,8 +394,10 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
       setCfgs([payload.cfg_scale])
       setWidth(DEFAULT_SIZE)
       setHeight(DEFAULT_SIZE)
-      setPromptText(payload.prompt)
-      setNegativeText(payload.negative_prompt)
+      setPrompts([payload.prompt])
+      setNegatives([payload.negative_prompt])
+      setNegSelections([[0]])
+      setNegOpen(false)
     }
     setError('')
     setSelecting(false)
@@ -302,13 +405,46 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeGroup?.id])
 
+  const promptPairs = useMemo<MatrixPromptPair[]>(() => {
+    const pairs: MatrixPromptPair[] = []
+    prompts.forEach((rawPrompt, index) => {
+      const prompt = rawPrompt.trim()
+      if (!prompt) return
+      for (const negativePrompt of resolveNegativeTexts(negSelections[index] ?? [0], negatives)) {
+        pairs.push({ prompt, negative_prompt: negativePrompt })
+      }
+    })
+    return pairs
+  }, [prompts, negSelections, negatives])
   const axes = useMemo<MatrixAxes>(() => ({
+    promptPairs,
     models: selectedModels,
     samplers: selectedSamplers,
     steps,
     cfgs,
     seeds,
-  }), [selectedModels, selectedSamplers, steps, cfgs, seeds])
+  }), [promptPairs, selectedModels, selectedSamplers, steps, cfgs, seeds])
+
+  const addPrompt = () => {
+    setPrompts(prev => [...prev, ''])
+    setNegSelections(prev => [...prev, prev.length ? [...prev[prev.length - 1]] : [0]])
+  }
+  const removePrompt = (index: number) => {
+    setPrompts(prev => prev.filter((_, i) => i !== index))
+    setNegSelections(prev => prev.filter((_, i) => i !== index))
+  }
+  const removeNegative = (index: number) => {
+    setNegatives(prev => prev.filter((_, i) => i !== index))
+    setNegSelections(prev => prev.map(selection => {
+      const next = selection
+        .filter(item => item !== index)
+        .map(item => (item > index ? item - 1 : item))
+      return next.length ? [...new Set(next)] : [-1]
+    }))
+  }
+  const negativeCount = negatives.filter(item => item.trim()).length
+  const hasMultiplePrompts = new Set(promptPairs.map(pair => pair.prompt)).size > 1
+  const hasMultipleNegatives = new Set(promptPairs.map(pair => pair.negative_prompt)).size > 1
 
   const count = matrixComboCount(axes)
   const overLimit = count > MATRIX_MAX_COMBOS
@@ -317,7 +453,7 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
     && width >= MIN_SIZE && width <= MAX_SIZE && height >= MIN_SIZE && height <= MAX_SIZE
   const validation = seeds.length === 0
     ? t.matrixSeedInvalid
-    : !promptText.trim()
+    : promptPairs.length === 0
       ? t.matrixPromptRequired
       : !sizeValid
         ? t.matrixSizeInvalid
@@ -341,7 +477,6 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
   const groupMatches = Boolean(activeGroup) && sameAxes(activeGroup!.axes, axes)
     && width === (activeGroup!.width || DEFAULT_SIZE)
     && height === (activeGroup!.height || DEFAULT_SIZE)
-    && (!activeGroup!.prompt || (promptText === activeGroup!.prompt && negativeText === activeGroup!.negative_prompt))
   const jobsById = useMemo(() => new Map(jobs.map(job => [job.job_id, job])), [jobs])
   const exportPlan = useMemo(() => buildMatrixExportPlan({
     group: activeGroup,
@@ -429,7 +564,14 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
   const submit = async () => {
     if (validation) return
     setError('')
-    await onSubmit({ ...payload, prompt: promptText, negative_prompt: negativeText, width, height }, axes)
+    const firstPair = promptPairs[0]
+    await onSubmit({
+      ...payload,
+      prompt: firstPair?.prompt || '',
+      negative_prompt: firstPair?.negative_prompt || '',
+      width,
+      height,
+    }, axes)
   }
 
   return (
@@ -463,26 +605,100 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
         <div className="flex min-w-0 flex-col gap-2.5 lg:min-h-0 lg:flex-1 lg:overflow-x-hidden lg:overflow-y-auto lg:pr-0.5">
           <Panel className="min-w-0 shrink-0 p-2.5">
             <div className="mb-1 flex flex-wrap items-center gap-2">
-              <PanelTitle className="text-xs">{t.positivePrompt}</PanelTitle>
+              <PanelTitle className="text-xs">{t.matrixPrompts}</PanelTitle>
               <span className="text-xs text-muted-foreground">{t.matrixPromptEditable}</span>
               <span className="ml-auto text-xs text-muted-foreground">{shownWidth}×{shownHeight}</span>
             </div>
-            <Textarea
-              value={promptText}
-              onChange={e => setPromptText(e.target.value)}
-              className="max-h-28 min-h-[52px] resize-none text-xs"
-              rows={2}
-              placeholder={t.positivePrompt}
-            />
-            <div className="mt-1.5 grid gap-1">
-              <label className="text-xs font-medium text-muted-foreground">{t.negativePrompt}</label>
-              <Textarea
-                value={negativeText}
-                onChange={e => setNegativeText(e.target.value)}
-                className="max-h-20 min-h-[40px] resize-none text-xs"
-                rows={2}
-                placeholder={t.negativePrompt}
-              />
+            <div className="grid gap-1.5">
+              {prompts.map((prompt, index) => (
+                <div key={index} className="flex items-stretch gap-1.5">
+                  <Textarea
+                    value={prompt}
+                    onChange={e => setPrompts(prev => prev.map((item, i) => (i === index ? e.target.value : item)))}
+                    className="max-h-28 min-h-[52px] flex-1 resize-none text-xs"
+                    rows={2}
+                    placeholder={prompts.length > 1 ? `${t.positivePrompt} ${index + 1}` : t.positivePrompt}
+                  />
+                  <NegativePicker
+                    negatives={negatives}
+                    selected={negSelections[index] ?? [0]}
+                    onChange={next => setNegSelections(prev => prev.map((item, i) => (i === index ? next : item)))}
+                    t={t}
+                  />
+                  {prompts.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="h-auto min-h-[52px] w-7 shrink-0 text-muted-foreground"
+                      onClick={() => removePrompt(index)}
+                      aria-label={t.matrixRemovePrompt}
+                      title={t.matrixRemovePrompt}
+                    >
+                      <X size={14} />
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1.5 h-7 w-fit px-2 text-xs"
+              onClick={addPrompt}
+            >
+              <Plus size={13} />{t.matrixAddPrompt}
+            </Button>
+            <div className="mt-2 rounded-md border">
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs"
+                onClick={() => setNegOpen(open => !open)}
+                aria-expanded={negOpen}
+              >
+                <span className="font-medium text-muted-foreground">
+                  {t.matrixNegativePrompts.replace('{n}', String(negativeCount))}
+                </span>
+                <ChevronDown size={13} className={cn('ml-auto transition-transform', negOpen && 'rotate-180')} />
+              </button>
+              {negOpen && (
+                <div className="grid gap-1.5 border-t p-2">
+                  {negatives.map((negative, index) => (
+                    <div key={index} className="flex items-stretch gap-1.5">
+                      <Textarea
+                        value={negative}
+                        onChange={e => setNegatives(prev => prev.map((item, i) => (i === index ? e.target.value : item)))}
+                        className="max-h-20 min-h-[44px] flex-1 resize-none text-xs"
+                        rows={2}
+                        placeholder={`${t.negativePrompt} ${index + 1}`}
+                      />
+                      {negatives.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="h-auto min-h-[44px] w-7 shrink-0 text-muted-foreground"
+                          onClick={() => removeNegative(index)}
+                          aria-label={t.matrixRemoveNegativePrompt}
+                          title={t.matrixRemoveNegativePrompt}
+                        >
+                          <X size={13} />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-fit px-2 text-xs"
+                    onClick={() => setNegatives(prev => [...prev, ''])}
+                  >
+                    <Plus size={13} />{t.matrixAddNegativePrompt}
+                  </Button>
+                </div>
+              )}
             </div>
           </Panel>
 
@@ -650,8 +866,8 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
               const picked = selectable && isSelected(job.job_id, output)
               const templatePayload: Partial<GeneratePayload> | null = job && output
                 ? matrixTemplatePayload(payload, job, {
-                  prompt: promptText,
-                  negativePrompt: negativeText,
+                  prompt: combo.prompt || promptPairs[0]?.prompt || '',
+                  negativePrompt: combo.negativePrompt,
                   resolvedSeed: combo.seed < 0 && resolvedSeed != null ? resolvedSeed : null,
                 })
                 : null
@@ -701,6 +917,14 @@ export default function MatrixPage({ models, samplerOptions, payload, t, busy, p
                     )}
                   </div>
                   <div className="grid gap-0.5 text-[10px] leading-tight text-muted-foreground">
+                    {hasMultiplePrompts && (
+                      <span className="line-clamp-2 break-words text-foreground" title={combo.prompt}>{combo.prompt}</span>
+                    )}
+                    {hasMultipleNegatives && (
+                      <span className="line-clamp-2 break-words" title={combo.negativePrompt || undefined}>
+                        {combo.negativePrompt ? `− ${combo.negativePrompt}` : t.matrixNegativeNone}
+                      </span>
+                    )}
                     <span className="break-all font-medium text-foreground">{modelLabel(allModels, modelKey, modelVariant)}</span>
                     <span>{combo.sampler} · {combo.steps} steps · cfg {cfgLabel} · seed {seedLabel}</span>
                   </div>

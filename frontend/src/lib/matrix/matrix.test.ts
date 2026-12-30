@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { GeneratePayload, JobRecord } from '../../api/client'
 import {
-  expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue, loadMatrixGroups, MATRIX_GROUP_STORAGE_KEY,
-  MATRIX_MAX_COMBOS, MatrixError, matrixCombos, matrixComboCount, matrixTemplatePayload, parseValueTokens, sameAxes,
-  saveMatrixGroup, type MatrixAxes, type MatrixGroup,
+  buildPromptEditorState, expandMatrixPayloads, isCfgValue, isSeedValue, isStepsValue, loadMatrixGroups,
+  MATRIX_GROUP_STORAGE_KEY, MATRIX_MAX_COMBOS, MatrixError, matrixCombos, matrixComboCount,
+  matrixTemplatePayload, parseValueTokens, resolveNegativeTexts, sameAxes, saveMatrixGroup,
+  type MatrixAxes, type MatrixGroup,
 } from './matrix'
 
 function basePayload(overrides: Partial<GeneratePayload> = {}): GeneratePayload {
@@ -94,6 +95,7 @@ describe('parseValueTokens', () => {
 
 describe('matrix expansion', () => {
   const axes: MatrixAxes = {
+    promptPairs: [{ prompt: 'a cat', negative_prompt: '' }],
     models: ['sd15::', 'sd-turbo::v2'],
     samplers: ['euler_a', 'dpm++2m'],
     steps: [8, 12],
@@ -104,6 +106,28 @@ describe('matrix expansion', () => {
   it('counts the cartesian product', () => {
     expect(matrixComboCount(axes)).toBe(16)
     expect(matrixCombos(axes)).toHaveLength(16)
+  })
+
+  it('treats prompt pairs as the outermost axis', () => {
+    const withPrompts: MatrixAxes = {
+      promptPairs: [
+        { prompt: 'a cat', negative_prompt: 'blurry' },
+        { prompt: 'a cat', negative_prompt: 'bad hands' },
+        { prompt: 'a dog', negative_prompt: '' },
+      ],
+      models: ['sd15::'],
+      samplers: ['euler_a'],
+      steps: [8],
+      cfgs: [1],
+      seeds: [42],
+    }
+    expect(matrixComboCount(withPrompts)).toBe(3)
+    const payloads = expandMatrixPayloads(basePayload(), withPrompts)
+    expect(payloads.map(item => [item.prompt, item.negative_prompt])).toEqual([
+      ['a cat', 'blurry'],
+      ['a cat', 'bad hands'],
+      ['a dog', ''],
+    ])
   })
 
   it('expands payloads in model → sampler → steps → cfg → seed order', () => {
@@ -128,8 +152,11 @@ describe('matrix expansion', () => {
     expect(random.map(item => item.seed)).toEqual([-1])
   })
 
-  it('keeps base fields such as prompt, size and negative prompt', () => {
-    const [first] = expandMatrixPayloads(basePayload({ prompt: 'hello', width: 768, negative_prompt: 'bad' }), axes)
+  it('keeps base fields such as size and negative prompt', () => {
+    const [first] = expandMatrixPayloads(
+      basePayload({ prompt: 'hello', width: 768, negative_prompt: 'bad' }),
+      { ...axes, promptPairs: [{ prompt: 'hello', negative_prompt: 'bad' }] },
+    )
     expect(first).toMatchObject({ prompt: 'hello', width: 768, negative_prompt: 'bad' })
   })
 
@@ -141,7 +168,9 @@ describe('matrix expansion', () => {
 
   it('rejects empty axes and more than the combo limit', () => {
     expect(() => expandMatrixPayloads(basePayload(), { ...axes, samplers: [] })).toThrow(MatrixError)
+    expect(() => expandMatrixPayloads(basePayload(), { ...axes, promptPairs: [{ prompt: ' ', negative_prompt: '' }] })).toThrow(MatrixError)
     const tooMany = {
+      promptPairs: [{ prompt: 'a cat', negative_prompt: '' }],
       models: ['a::', 'b::'],
       samplers: ['euler_a', 'euler', 'dpm2'],
       steps: [1, 2, 3, 4],
@@ -155,10 +184,15 @@ describe('matrix expansion', () => {
 
 describe('sameAxes', () => {
   it('compares order-sensitive axis lists including seeds', () => {
-    const left: MatrixAxes = { models: ['a::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [42] }
+    const left: MatrixAxes = {
+      promptPairs: [{ prompt: 'a cat', negative_prompt: '' }],
+      models: ['a::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [42],
+    }
     expect(sameAxes(left, { ...left, steps: [8] })).toBe(true)
     expect(sameAxes(left, { ...left, steps: [8, 12] })).toBe(false)
     expect(sameAxes(left, { ...left, seeds: [42, 43] })).toBe(false)
+    expect(sameAxes(left, { ...left, promptPairs: [{ prompt: 'a dog', negative_prompt: '' }] })).toBe(false)
+    expect(sameAxes(left, { ...left, promptPairs: [{ prompt: 'a cat', negative_prompt: 'bad' }] })).toBe(false)
   })
 })
 
@@ -183,6 +217,48 @@ describe('matrix template payload', () => {
   })
 })
 
+describe('matrix prompt editor state', () => {
+  it('round-trips prompt pairs with mixed no-negative and shared negatives', () => {
+    const pairs = [
+      { prompt: 'a cat', negative_prompt: '' },
+      { prompt: 'a cat', negative_prompt: 'blurry' },
+      { prompt: 'a dog', negative_prompt: 'blurry' },
+      { prompt: 'a dog', negative_prompt: 'bad hands' },
+      { prompt: 'a bird', negative_prompt: '' },
+    ]
+    const editor = buildPromptEditorState(pairs, 'fallback', 'fallback negative')
+    expect(editor).toEqual({
+      prompts: ['a cat', 'a dog', 'a bird'],
+      negatives: ['blurry', 'bad hands'],
+      selections: [[-1, 0], [0, 1], [-1]],
+    })
+    const rebuilt = editor.prompts.flatMap((prompt, index) => (
+      resolveNegativeTexts(editor.selections[index] ?? [0], editor.negatives)
+        .map(negative_prompt => ({ prompt, negative_prompt }))
+    ))
+    expect(rebuilt).toEqual(pairs)
+  })
+
+  it('falls back to the page prompt and negative prompt when there are no pairs', () => {
+    expect(buildPromptEditorState([], 'a cat', 'blurry')).toEqual({
+      prompts: ['a cat'],
+      negatives: ['blurry'],
+      selections: [[0]],
+    })
+    expect(buildPromptEditorState([], 'a cat', '')).toEqual({
+      prompts: ['a cat'],
+      negatives: [''],
+      selections: [[0]],
+    })
+  })
+
+  it('dedupes and trims negative texts selected for one prompt', () => {
+    expect(resolveNegativeTexts([0, 0, 1, 2], ['bad', ' bad ', ''])).toEqual(['bad', ''])
+    expect(resolveNegativeTexts([], ['bad'])).toEqual([''])
+  })
+
+})
+
 describe('matrix group storage', () => {
   function memoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
     const map = new Map<string, string>()
@@ -199,7 +275,7 @@ describe('matrix group storage', () => {
     negative_prompt: 'bad',
     width: 512,
     height: 512,
-    axes: { models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [42] },
+    axes: { promptPairs: [{ prompt: 'a cat', negative_prompt: 'bad' }], models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [42] },
     jobIds: [`job_${id}`],
   })
 
@@ -223,9 +299,50 @@ describe('matrix group storage', () => {
     }]))
     const loaded = loadMatrixGroups(storage)[0]
     expect(loaded.axes.seeds).toEqual([42])
+    expect(loaded.axes.promptPairs).toEqual([{ prompt: '', negative_prompt: '' }])
     expect(loaded.prompt).toBe('')
     expect(loaded.width).toBe(0)
     expect(loaded.attempted).toEqual([true])
+  })
+
+  it('migrates previous prompt-list axes to prompt pairs using the saved negative prompt', () => {
+    const storage = memoryStorage()
+    storage.setItem(MATRIX_GROUP_STORAGE_KEY, JSON.stringify([{
+      id: 'prompt-list',
+      createdAt: '2026-12-29T00:00:00Z',
+      prompt: 'a cat',
+      negative_prompt: 'bad',
+      width: 512,
+      height: 512,
+      axes: {
+        prompts: ['a cat', 'a dog'],
+        models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [42],
+      },
+      jobIds: ['job_a'],
+    }]))
+    const loaded = loadMatrixGroups(storage)[0]
+    expect(loaded.axes.promptPairs).toEqual([
+      { prompt: 'a cat', negative_prompt: 'bad' },
+      { prompt: 'a dog', negative_prompt: 'bad' },
+    ])
+  })
+
+  it('trims whitespace in legacy prompt and negative prompt pairs', () => {
+    const storage = memoryStorage()
+    storage.setItem(MATRIX_GROUP_STORAGE_KEY, JSON.stringify([{
+      id: 'legacy-ws',
+      createdAt: '2026-12-28T00:00:00Z',
+      prompt: '  a cat\n',
+      negative_prompt: ' blurry ',
+      width: 512,
+      height: 512,
+      axes: { models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [42] },
+      jobIds: ['job_ws'],
+    }]))
+    const loaded = loadMatrixGroups(storage)[0]
+    expect(loaded.axes.promptPairs).toEqual([{ prompt: 'a cat', negative_prompt: 'blurry' }])
+    expect(loaded.prompt).toBe('a cat')
+    expect(loaded.negative_prompt).toBe('blurry')
   })
 
   it('preserves explicit attempted flags and basePayload on saved groups', () => {
@@ -237,7 +354,7 @@ describe('matrix group storage', () => {
       negative_prompt: '',
       width: 640,
       height: 640,
-      axes: { models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [1, 2, 3] },
+      axes: { promptPairs: [{ prompt: 'p', negative_prompt: 'bad' }], models: ['sd15::'], samplers: ['euler_a'], steps: [8], cfgs: [1], seeds: [1, 2, 3] },
       jobIds: ['job_a', '', ''],
       attempted: [true, true, false],
       basePayload: { prompt: 'p', width: 640, height: 640 },

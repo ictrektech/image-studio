@@ -13,7 +13,7 @@ function base(): GeneratePayload {
 function group(): MatrixGroup {
   return {
     id: 'g1', createdAt: '2026-12-28T00:00:00Z', prompt: 'p', negative_prompt: '', width: 512, height: 512,
-    axes: { models: ['sd15::'], samplers: ['euler_a'], steps: [20], cfgs: [7], seeds: [10, 11, 12, 13] },
+    axes: { promptPairs: [{ prompt: 'a cat', negative_prompt: '' }], models: ['sd15::'], samplers: ['euler_a'], steps: [20], cfgs: [7], seeds: [10, 11, 12, 13] },
     jobIds: ['', '', '', ''],
     attempted: [false, false, false, false],
   }

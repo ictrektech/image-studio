@@ -725,8 +725,8 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
     const group: MatrixGroup = {
       id: `matrix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
       createdAt: new Date().toISOString(),
-      prompt: base.prompt,
-      negative_prompt: base.negative_prompt,
+      prompt: axes.promptPairs[0]?.prompt || base.prompt,
+      negative_prompt: axes.promptPairs[0]?.negative_prompt ?? base.negative_prompt,
       width: base.width,
       height: base.height,
       axes,

@@ -59,6 +59,7 @@ function job(overrides: Partial<JobRecord> = {}): JobRecord {
 
 function axes(overrides: Partial<MatrixAxes> = {}): MatrixAxes {
   return {
+    promptPairs: [{ prompt: 'a cat', negative_prompt: '' }],
     models: ['sd15::'],
     samplers: ['euler_a'],
     steps: [20],

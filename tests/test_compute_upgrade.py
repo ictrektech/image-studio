@@ -438,6 +438,20 @@ class ComputeUpgradeRouteTests(unittest.TestCase):
 
 
 class ComputeAppVersionTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for patcher in (
+            patch.object(settings, "data_dir", Path(self._tmp.name)),
+            patch.object(settings, "scheduler_url", "http://scheduler.test/api/v1"),
+            patch.object(settings, "scheduler_token", "token"),
+        ):
+            value = patcher.start()
+            self.addCleanup(patcher.stop)
+        compute._upgrading_targets.clear()
+        compute._upgrade_tasks.clear()
+        compute._version_cache.clear()
+
     def test_same_image_uses_local_app_version_without_http_probe(self):
         with (
             patch.object(settings, "app_version", "0.0.97"),

@@ -415,7 +415,12 @@ class GenerationLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generation._sd_cli_progress_from_text("step 3/20"), 0.15)
         self.assertEqual(generation._sd_cli_progress_from_text("frame 12/120"), 0.1)
         self.assertEqual(generation._sd_cli_progress_from_text("sampling 42%"), 0.42)
+        self.assertEqual(generation._sd_cli_progress_from_text("  |====>     | 1/4 - 60.30it/s"), 0.25)
+        self.assertEqual(generation._sd_cli_progress_from_text("  |====>     | 1/4 - 0.50s/it"), 0.25)
         self.assertIsNone(generation._sd_cli_progress_from_text("loading 832x480 model"))
+        self.assertIsNone(generation._sd_cli_progress_from_text("  |####      | 4/686 - 0.61MB/s"))
+        self.assertIsNone(generation._sd_cli_progress_from_text("  |##########| 686/686 - 3.22GB/s"))
+        self.assertIsNone(generation._sd_cli_progress_from_text("loading model 50%"))
 
     async def test_sd_cli_progress_updates_job_monotonically(self):
         job = JobRecord(
@@ -492,7 +497,7 @@ class GenerationLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending, "")
         self.assertGreater(stored.progress, 0.3)
 
-    async def test_estimated_progress_waits_for_real_sd_cli_progress(self):
+    async def test_sd_cli_progress_waits_for_real_sampling_output(self):
         job = JobRecord(
             job_id="job_estimate_gate",
             user_key="user",
@@ -507,12 +512,11 @@ class GenerationLifecycleTest(unittest.IsolatedAsyncioTestCase):
             sampler="euler_a",
             seed=-1,
             batch_count=1,
-            progress=0.1,
+            progress=0,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
         )
         tail = deque(maxlen=80)
-        real_progress = asyncio.Event()
         stored = job.model_copy(deep=True)
 
         def fake_save(next_job):
@@ -523,46 +527,57 @@ class GenerationLifecycleTest(unittest.IsolatedAsyncioTestCase):
             patch.object(generation, "load_job", side_effect=lambda *_: stored),
             patch.object(generation, "save_job", side_effect=fake_save),
         ):
-            pending = generation._consume_sd_cli_text(job, tail, "loading 832x480 model\n", 0.1, 0.855, None, real_progress)
-            self.assertFalse(real_progress.is_set())
-            self.assertAlmostEqual(stored.progress, 0.1)
-            generation._consume_sd_cli_text(job, tail, pending + "step 1/4\n", 0.1, 0.855, None, real_progress)
-            self.assertTrue(real_progress.is_set())
-            self.assertAlmostEqual(stored.progress, 0.1 + 0.25 * 0.855)
-        with patch.object(generation, "_apply_sd_cli_progress") as apply_progress:
-            await generation._estimate_sd_cli_progress(job, 0.1, 0.855, 0.02, asyncio.Event())
-            apply_progress.assert_not_called()
-            await generation._estimate_sd_cli_progress(job, 0.1, 0.855, 30, real_progress)
-            apply_progress.assert_not_called()
+            pending = generation._consume_sd_cli_text(
+                job, tail,
+                "loading model\n  |####      | 4/686 - 0.61MB/s\n  |##########| 686/686 - 3.22GB/s\n",
+                0.0, 0.95, None,
+            )
+            self.assertAlmostEqual(stored.progress, 0)
+            self.assertFalse(hasattr(generation, "_estimate_sd_cli_progress"))
+            generation._consume_sd_cli_text(job, tail, pending + "  |====>     | 1/4 - 60.30it/s\n", 0.0, 0.95, None)
+            self.assertAlmostEqual(stored.progress, 0.25 * 0.95)
 
-    async def test_sd_cli_estimated_progress_uses_video_work_size(self):
-        image_job = JobRecord(
-            job_id="job_image_estimate",
+    async def test_run_job_batch_progress_covers_all_outputs(self):
+        job = JobRecord(
+            job_id="job_batch_progress",
             user_key="user",
-            status="running",
+            status="queued",
             prompt="prompt",
             model_key="sd15",
             model_path="/models/sd15.safetensors",
             width=512,
             height=512,
-            steps=20,
-            cfg_scale=7.0,
-            sampler="euler",
-            seed=-1,
-            batch_count=1,
+            steps=4,
+            cfg_scale=1.0,
+            sampler="euler_a",
+            seed=42,
+            batch_count=2,
+            progress=0,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
         )
-        video_job = image_job.model_copy(update={
-            "job_id": "job_video_estimate",
-            "width": 832,
-            "height": 480,
-            "steps": 10,
-            "video_frames": 48,
-            "fps": 24,
-        })
+        stored = job.model_copy(deep=True)
+        calls = []
+        saved_progress = []
 
-        self.assertGreater(generation._estimated_sd_cli_seconds(video_job), generation._estimated_sd_cli_seconds(image_job))
+        def fake_save(next_job):
+            nonlocal stored
+            stored = next_job.model_copy(deep=True)
+            saved_progress.append(round(next_job.progress, 4))
+
+        async def fake_sd(_job, output, seed_offset=0, progress_base=0.0, progress_span=1.0, **kwargs):
+            calls.append((Path(output).name, seed_offset, progress_base, progress_span))
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp,                 patch.object(generation, "load_job", side_effect=lambda *_: stored),                 patch.object(generation, "save_job", side_effect=fake_save),                 patch.object(generation, "job_dir", return_value=Path(tmp)),                 patch.object(generation, "get_model_def", return_value={"runtime": {"mode": "image"}}),                 patch.object(generation.shutil, "which", return_value="/usr/bin/sd-cli"),                 patch.object(generation, "run_sd_cpp", side_effect=fake_sd):
+            await generation.run_job(job)
+
+        self.assertEqual(calls, [
+            ("output_01.png", 0, 0.0, 0.475),
+            ("output_02.png", 1, 0.475, 0.475),
+        ])
+        self.assertEqual(saved_progress, [0.0, 0.475, 0.95, 1.0])
+        self.assertEqual(stored.status, "succeeded")
 
     async def test_webm_output_rejects_avi_payload(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -84,6 +84,15 @@
   }
 }
 
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
 .dark {
   /* 深色：偏青的深炭色，与主题色 #07899a 同色系 */
   --background: #0f1a1c;

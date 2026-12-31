@@ -92,6 +92,8 @@ MEMORY_ERROR_MARKERS = (
 _PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
 _STEP_RE = re.compile(r"\b(?:step|steps|sampling|sample|denoise|denoising)\D{0,32}(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 _FRAME_RE = re.compile(r"\b(?:frame|frames|video)\D{0,32}(\d+)\s*/\s*(\d+)", re.IGNORECASE)
+_BAR_RE = re.compile(r"(?:^|\|)\s*(\d+)\s*/\s*(\d+)\s*-\s*[^|\r\n]*(?:it/s|s/it)\b", re.IGNORECASE)
+_PROGRESS_CONTEXT_RE = re.compile(r"\b(?:step|steps|sampling|sample|denoise|denoising)\b", re.IGNORECASE)
 _SEED_RE = re.compile(r"\bseed\b[^0-9-]{0,24}(-?\d+)", re.IGNORECASE)
 
 PARAMETER_SNAPSHOT_VERSION = 1
@@ -413,7 +415,7 @@ async def run_job(job: JobRecord) -> None:
             if load_job(job.user_key, job.job_id) is None:
                 return
             job.status = "running"
-            job.progress = 0.1
+            job.progress = 0
             save_job(job)
             video_mode = get_model_def(job.model_key, job.model_variant)["runtime"].get("mode") == "video"
             output_dir = job_dir(job.user_key, job.job_id)
@@ -421,7 +423,7 @@ async def run_job(job: JobRecord) -> None:
             if not has_bin and not settings.mock_when_runtime_missing:
                 raise RuntimeError(f"sd.cpp binary not found: {settings.sd_cpp_bin}")
 
-            async def run_once(output: Path, seed_offset: int = 0, progress_base: float = 0.1, progress_span: float = 0.87) -> int | None:
+            async def run_once(output: Path, seed_offset: int = 0, progress_base: float = 0.0, progress_span: float = 0.95) -> int | None:
                 if has_bin:
                     return await run_sd_cpp(job, output, seed_offset=seed_offset, progress_base=progress_base, progress_span=progress_span)
                 await asyncio.to_thread(write_mock_svg_as_png_named, job, output)
@@ -437,9 +439,9 @@ async def run_job(job: JobRecord) -> None:
                     if not job.vae_cpu_fallback or not _is_memory_error(str(exc)):
                         raise
                     job.error = "CUDA/VAE 显存不足，正在切换到 CPU VAE 低显存重试"
-                    job.progress = 0.12
+                    job.progress = 0.0
                     save_job(job)
-                    resolved_seed = await run_sd_cpp(job, output, low_memory_retry=True, progress_base=0.12, progress_span=0.85)
+                    resolved_seed = await run_sd_cpp(job, output, low_memory_retry=True, progress_base=0.0, progress_span=0.95)
                 await asyncio.to_thread(_ensure_browser_playable_video, output)
                 job.outputs = [output.name]
                 seed, seed_resolved = _effective_seed(job, 0, resolved_seed)
@@ -453,13 +455,13 @@ async def run_job(job: JobRecord) -> None:
                 for i, name in enumerate(names):
                     if load_job(job.user_key, job.job_id) is None:
                         return
-                    progress_base = 0.1 + 0.9 * i / len(names)
-                    progress_span = 0.9 / len(names)
-                    resolved_seed = await run_once(output_dir / name, i, progress_base=progress_base, progress_span=progress_span * 0.95)
+                    progress_base = 0.95 * i / len(names)
+                    progress_span = 0.95 / len(names)
+                    resolved_seed = await run_once(output_dir / name, i, progress_base=progress_base, progress_span=progress_span)
                     seed, seed_resolved = _effective_seed(job, i, resolved_seed)
                     _record_output_meta(job, name, seed, seed_resolved)
                     job.outputs = [*job.outputs, name]
-                    job.progress = 0.1 + 0.9 * (i + 1) / len(names)
+                    job.progress = 0.95 * (i + 1) / len(names)
                     save_job(job)
             job.progress = 1
             job.status = "succeeded"
@@ -481,7 +483,7 @@ async def run_v_router_job(job: JobRecord, access_token: str = "") -> None:
             if load_job(job.user_key, job.job_id) is None:
                 return
             job.status = "running"
-            job.progress = 0.1
+            job.progress = 0
             save_job(job)
             endpoint = _v_router_endpoint_for_job(job)
             response = await _call_v_router_generation(job, endpoint, access_token)
@@ -705,8 +707,8 @@ async def run_sd_cpp(
     output: Path,
     seed_offset: int = 0,
     low_memory_retry: bool = False,
-    progress_base: float = 0.1,
-    progress_span: float = 0.87,
+    progress_base: float = 0.0,
+    progress_span: float = 0.95,
 ) -> int | None:
     args = build_sd_args(job, output, seed_offset=seed_offset, low_memory_retry=low_memory_retry)
     worker_job = "_worker_role_paths" in job.metadata
@@ -728,10 +730,8 @@ async def run_sd_cpp(
     _job_processes[task_key] = process
     output_tail: deque[str] = deque(maxlen=80)
     seed_hits: list[int] = []
-    real_progress = asyncio.Event()
-    stdout_task = asyncio.create_task(_consume_sd_cli_stream(process.stdout, job, output_tail, progress_base, progress_span, seed_hits, real_progress))
-    stderr_task = asyncio.create_task(_consume_sd_cli_stream(process.stderr, job, output_tail, progress_base, progress_span, seed_hits, real_progress))
-    heartbeat_task = asyncio.create_task(_estimate_sd_cli_progress(job, progress_base, progress_span, timeout, real_progress))
+    stdout_task = asyncio.create_task(_consume_sd_cli_stream(process.stdout, job, output_tail, progress_base, progress_span, seed_hits))
+    stderr_task = asyncio.create_task(_consume_sd_cli_stream(process.stderr, job, output_tail, progress_base, progress_span, seed_hits))
     try:
         await asyncio.wait_for(process.wait(), timeout=timeout)
         await asyncio.gather(stdout_task, stderr_task)
@@ -739,19 +739,15 @@ async def run_sd_cpp(
         await _terminate_process(process)
         stdout_task.cancel()
         stderr_task.cancel()
-        heartbeat_task.cancel()
-        await asyncio.gather(stdout_task, stderr_task, heartbeat_task, return_exceptions=True)
+        await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
         raise
     except asyncio.TimeoutError as exc:
         await _terminate_process(process)
         stdout_task.cancel()
         stderr_task.cancel()
-        heartbeat_task.cancel()
-        await asyncio.gather(stdout_task, stderr_task, heartbeat_task, return_exceptions=True)
+        await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
         raise RuntimeError(f"sd-cli 超时（{timeout}s）") from exc
     finally:
-        heartbeat_task.cancel()
-        await asyncio.gather(heartbeat_task, return_exceptions=True)
         _job_processes.pop(task_key, None)
     if process.returncode != 0:
         detail = " | ".join(line.strip() for line in list(output_tail)[-6:] if line.strip())
@@ -771,7 +767,6 @@ async def _consume_sd_cli_stream(
     progress_base: float,
     progress_span: float,
     seed_hits: list[int] | None = None,
-    real_progress: asyncio.Event | None = None,
 ) -> None:
     if stream is None:
         return
@@ -781,9 +776,9 @@ async def _consume_sd_cli_stream(
         if not chunk:
             break
         text = chunk.decode(errors="replace")
-        pending = _consume_sd_cli_text(job, output_tail, pending + text, progress_base, progress_span, seed_hits, real_progress)
+        pending = _consume_sd_cli_text(job, output_tail, pending + text, progress_base, progress_span, seed_hits)
     if pending.strip():
-        _consume_sd_cli_text(job, output_tail, pending + "\n", progress_base, progress_span, seed_hits, real_progress)
+        _consume_sd_cli_text(job, output_tail, pending + "\n", progress_base, progress_span, seed_hits)
 
 
 def _consume_sd_cli_text(
@@ -793,7 +788,6 @@ def _consume_sd_cli_text(
     progress_base: float,
     progress_span: float,
     seed_hits: list[int] | None = None,
-    real_progress: asyncio.Event | None = None,
 ) -> str:
     normalized = text.replace("\r", "\n")
     parts = normalized.split("\n")
@@ -808,8 +802,6 @@ def _consume_sd_cli_text(
         output_tail.append(line)
         progress = _sd_cli_progress_from_text(line)
         if progress is not None:
-            if real_progress is not None:
-                real_progress.set()
             _apply_sd_cli_progress(job, progress, progress_base, progress_span)
         if seed_hits is not None:
             parsed_seed = _sd_cli_seed_from_text(line)
@@ -819,6 +811,12 @@ def _consume_sd_cli_text(
 
 
 def _sd_cli_progress_from_text(text: str) -> float | None:
+    bar_match = _BAR_RE.search(text)
+    if bar_match:
+        done = int(bar_match.group(1))
+        total = int(bar_match.group(2))
+        if total > 0:
+            return max(0.0, min(done / total, 1.0))
     for pattern in (_FRAME_RE, _STEP_RE):
         match = pattern.search(text)
         if match:
@@ -826,11 +824,12 @@ def _sd_cli_progress_from_text(text: str) -> float | None:
             total = int(match.group(2))
             if total > 0:
                 return max(0.0, min(done / total, 1.0))
-    percent_matches = _PERCENT_RE.findall(text)
-    for raw in reversed(percent_matches):
-        value = float(raw)
-        if 0 <= value <= 100:
-            return value / 100
+    if _PROGRESS_CONTEXT_RE.search(text):
+        percent_matches = _PERCENT_RE.findall(text)
+        for raw in reversed(percent_matches):
+            value = float(raw)
+            if 0 <= value <= 100:
+                return value / 100
     return None
 
 
@@ -846,39 +845,6 @@ def _apply_sd_cli_progress(job: JobRecord, raw_progress: float, progress_base: f
     current.updated_at = datetime.now(timezone.utc)
     save_job(current)
     job.progress = current.progress
-
-
-async def _estimate_sd_cli_progress(
-    job: JobRecord,
-    progress_base: float,
-    progress_span: float,
-    timeout: int,
-    real_progress: asyncio.Event | None = None,
-) -> None:
-    if real_progress is not None:
-        try:
-            await asyncio.wait_for(real_progress.wait(), timeout=timeout)
-        except asyncio.TimeoutError:
-            pass
-        return
-    estimated_seconds = _estimated_sd_cli_seconds(job)
-    started = asyncio.get_running_loop().time()
-    while True:
-        await asyncio.sleep(5)
-        elapsed = asyncio.get_running_loop().time() - started
-        raw_progress = min(elapsed / estimated_seconds, 0.92)
-        _apply_sd_cli_progress(job, raw_progress, progress_base, progress_span)
-        if elapsed >= timeout:
-            return
-
-
-def _estimated_sd_cli_seconds(job: JobRecord) -> float:
-    megapixels = max(job.width * job.height / (512 * 512), 0.25)
-    if job.video_frames > 1:
-        work_units = max(job.steps, 1) * max(job.video_frames, 1) * megapixels
-        return max(90.0, min(work_units * 0.32, settings.video_timeout_seconds * 0.9))
-    work_units = max(job.steps, 1) * max(job.batch_count, 1) * megapixels
-    return max(15.0, min(work_units * 0.18, settings.default_timeout_seconds * 0.9))
 
 
 def _ensure_browser_playable_video(output: Path) -> None:

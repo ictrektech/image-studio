@@ -655,7 +655,7 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
 
   useEffect(() => {
     if (!hasRunning && !pendingUploads) return
-    const timer = window.setInterval(() => loadJobs().catch(() => undefined), 2500)
+    const timer = window.setInterval(() => loadJobs().catch(() => undefined), 1000)
     return () => window.clearInterval(timer)
   }, [hasRunning, pendingUploads])
 
@@ -1182,8 +1182,8 @@ export default function GeneratePage({ models, modelsError = '', onRefresh, onOp
                           {(job.status === 'queued' || job.status === 'running') && (
                             <div className="flex items-center gap-2 text-xs text-muted-foreground">
                               <Spinner className="size-4" />
-                              <span>{job.status} · {job.status === 'running' && job.progress <= 0.1 ? t.jobPreparingModel : `${Math.round(job.progress * 100)}%`}</span>
-                              <Progress max={1} value={job.progress} className="w-40" />
+                              <span>{job.status} · {job.status === 'running' && job.progress <= 0 ? t.loading : `${Math.round(job.progress * 100)}%`}</span>
+                              <Progress max={1} value={job.progress} indeterminate={job.status === 'running' && job.progress <= 0} className="w-40" />
                             </div>
                           )}
                           {job.status === 'failed' && (
